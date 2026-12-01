@@ -12,6 +12,7 @@ queue-added-by = 由 { $name } 添加
 queue-empty = 播放队列为空
 queue-similar = 相似歌曲
 queue-radio = 自动播放相似歌曲
+queue-recommended = 由智能随机播放推荐
 queue-return-playing = 返回正在播放
 
 # player bar
@@ -29,6 +30,7 @@ player-fullscreen-leave = 退出全屏
 player-time-left = -{ $time }
 player-time-left-spoken = 剩余 { $time }
 devices-this-computer = 这台电脑
+devices-connecting = 正在连接…
 devices-jam-join = 加入一起听…
 devices-jam-join-title = 加入一起听
 devices-jam-join-detail = 粘贴朋友分享给你的链接
@@ -88,6 +90,8 @@ signal-path-codec-other = 其他编码
 
 # lyrics
 lyrics-title = 歌词
+lyrics-copy = 复制歌词
+lyrics-via = 来自 { $service }
 lyrics-idle = 播放一些内容以查看歌词
 lyrics-loading = 正在查找歌词…
 lyrics-missing = 抱歉，未找到歌词！

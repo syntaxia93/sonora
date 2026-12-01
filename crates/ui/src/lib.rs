@@ -24,6 +24,7 @@ mod layout;
 mod lazy;
 mod level_meter;
 mod linger;
+mod long_press;
 mod menu;
 mod metrics;
 mod modal;
@@ -49,6 +50,7 @@ mod separator;
 mod shader;
 mod shield;
 mod skeleton;
+mod sparkle;
 mod spinner;
 mod swipe;
 mod switch;
@@ -70,7 +72,7 @@ mod waves;
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
     Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, cover_palette, prefetch, prefetching,
-    reload_artwork, retry_failed,
+    reload_artwork, retry_failed, set_artwork_variants,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
@@ -91,7 +93,7 @@ pub use form::{FORM_CONTEXT, Field, Form, NextField, PreviousField, Submit, step
 pub use glass::{
     GLASS_BLUR, GLASS_FILL, bar_surface, blurring, frost, glass, popover_fill, popover_surface,
 };
-pub use glide::{Glide, ScrollPosition};
+pub use glide::{Glide, ScrollPosition, scrolling};
 pub use hold::{Held, Hold, held};
 pub use info_card::{Fact, InfoCard};
 pub use inline_links::{InlineLink, InlineLinks};
@@ -99,7 +101,8 @@ pub use input::{
     Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
     Dismiss, End, Home, INPUT_CONTEXT, Input, Left, Paste, Right, SelectAll, SelectEnd, SelectHome,
     SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, ShowCharacterPalette, Space,
-    WordLeft, WordRight, refresh_primary_paste, single_line,
+    WordLeft, WordRight, focus_after_frame, focus_fallback, refresh_primary_paste, release_focus,
+    set_focus_fallback, single_line,
 };
 pub use kbd::Kbd;
 pub use label::{
@@ -107,12 +110,12 @@ pub use label::{
     spoken_steady, spoken_vacant, vacant,
 };
 pub use lattice::Lattice;
-pub use layout::{ALWAYS, MIN_CONTENT, ROOMY, Room, SNUG, VAST, WIDE};
+pub use layout::{ALWAYS, GRAND, MIN_CONTENT, ROOMY, Room, SNUG, VAST, WIDE};
 pub use lazy::Lazy;
 pub use level_meter::LevelMeter;
 pub use linger::{Linger, lingers};
 pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuSearch, SubmenuState, close_menu};
-pub use metrics::{LEADING, Metrics, Rounding, Text, snapped, text_width, tucked};
+pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width, tucked};
 pub use modal::{Modal, corners};
 pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,
@@ -144,14 +147,16 @@ pub use scrubber::{Scrubber, ScrubberState};
 pub use separator::Separator;
 pub use shield::Shield;
 pub use skeleton::{Initials, Skeleton};
+pub use sparkle::Sparkle;
 pub use spinner::{Spin, Spinner};
 pub use swipe::{hold_swipe, swipe_pull, swiped};
 pub use switch::Switch;
 pub use table::{
-    Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, Pending,
-    ROW_GROUP, Remove, RowMoves, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table,
-    TableDelegate, TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing,
-    rank, show_listing, shown_listing, table,
+    Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, PageDown,
+    PageUp, Pending, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows, SelectFirst,
+    SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table, TableDelegate,
+    TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing, rank,
+    show_listing, shown_listing, table,
 };
 pub use tabs::{TabBar, Tabs};
 pub use theme::{
@@ -166,7 +171,7 @@ pub use tooltip::{Perch, Tipped, Tooltip};
 pub use traffic_light_controls::TrafficLightControls;
 pub use unfold::{Cascade, Unfold};
 pub use vacancy::Vacancy;
-pub use veil::{VeilEdge, effects, veil};
+pub use veil::{VeilEdge, VeilRamp, effects, veil};
 pub use view::Mode;
 pub use visualizer::{Levels, Visualizer, VisualizerStyle};
 pub use waves::Waves;

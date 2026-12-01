@@ -17,13 +17,16 @@ toast-track-moved = { $name }(으)로 이동됨
 toast-track-removed-unnamed = 플레이리스트에서 제거됨
 toast-playlist-failed = 변경 사항을 저장하지 못했습니다.
 toast-playlist-busy = 다른 변경 작업이 아직 진행 중입니다.
+toast-playlist-load-before-removing = 트랙을 제거하기 전에 전체 플레이리스트를 불러오세요.
 toast-playlist-signed-out = 플레이리스트를 변경하려면 로그인하세요.
+toast-guest-refused = 해당 작업을 수행하려면 { $name } 계정에 로그인하세요.
 toast-playlist-imported = { $name } 가져옴
 toast-playlist-imported-partly = 라이브러리에 없는 { $count ->
         [one] 1곡을
        *[other] { $count }곡을
     } 제외하고 { $name } 가져옴
 toast-playlist-import-empty = { $name }의 곡 중 라이브러리에 있는 곡이 없습니다.
+toast-playlist-folder-unscanned = { $name }은(는) 등록된 음악 폴더가 아닙니다.
 toast-playlist-exported = 플레이리스트를 내보냈습니다.
 toast-file-dialog-failed = 파일 대화 상자를 열 수 없습니다.
 toast-queued-track = 재생 목록에 { $name } 추가됨
@@ -39,6 +42,7 @@ toast-queued-artist = 재생 목록에 아티스트 추가됨
 toast-next-artist = 바로 다음에 아티스트 재생
 toast-last-artist = 맨 마지막에 아티스트 재생
 toast-queue-failed = 재생 목록에 추가하지 못했습니다.
+toast-transfer-failed = 해당 기기에서 재생할 수 없습니다.
 toast-queue-local-elsewhere = 로컬 파일은 다른 기기의 재생 목록에 추가할 수 없습니다.
 toast-queued-tracks = 재생 목록에 { $count }트랙 추가됨
 toast-next-tracks = 바로 다음에 { $count }트랙 재생
@@ -170,6 +174,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = 변경 사항을 저장하려면 settings.json의 { $name }번째 줄을 수정하세요.
 toast-tray-unavailable = 아이콘을 표시할 시스템 트레이가 없습니다.
 toast-link-copied = 링크가 복사되었습니다.
+toast-lyrics-copied = 가사가 복사되었습니다.
 toast-link-sign-in = 이 링크를 열려면 { $name }에 로그인하세요.
 toast-keybind-taken = { $name }에서 해당 단축키가 해제되었습니다.
 toast-link-unreadable = Sonora에서 열 수 있는 경로가 아닌 링크입니다.
@@ -187,6 +192,10 @@ toast-library-scanned = { $count ->
    *[other] 라이브러리 스캔 완료, { $count }곡을 찾았습니다.
 }
 toast-scan-failed = 음악 폴더를 스캔하지 못했습니다.
+toast-scan-issues = { $count ->
+    [one] 음악 파일 또는 폴더 1개를 읽을 수 없습니다.
+   *[other] 음악 파일 또는 폴더 { $count }개를 읽을 수 없습니다.
+}
 toast-folder-removed = { $name } 제거됨
 toast-folder-missing = 디스크에 { $name }이(가) 더 이상 존재하지 않습니다.
 toast-history-removed = { $count ->
@@ -217,3 +226,5 @@ toast-sample-save-failed = { $name }을(를) 저장하지 못했습니다.
 toast-sample-save-failed-detail = 서버에서 503 Service Unavailable 응답을 보냈습니다.
 toast-sample-lasting = 이 알림은 직접 닫을 때까지 유지됩니다.
 toast-sample-burst = 알림 번호 { $name }
+toast-scrobble-key-refused = { $name }에서 API 키를 거부했습니다.
+toast-scrobble-key-refused-note = 2026년 12월 1일부터 Last.fm은 Last.fm Pro 계정만 지원합니다.

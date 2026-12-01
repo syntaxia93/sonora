@@ -22,6 +22,18 @@ pub(crate) fn unconfigured(id: impl Into<ElementId>) -> Vacancy {
 }
 
 pub(crate) fn choose_folder(cx: &mut App) {
+    prompt_folder(None, cx);
+}
+
+/// Chooses the folders for a local-only run and calls `then` once the app has switched to it.
+/// Cancelling leaves the provider selection intact.
+pub(crate) fn choose_offline_folder(then: fn(&mut App), cx: &mut App) {
+    prompt_folder(Some(then), cx);
+}
+
+/// Opens the shared folder picker. With `offline` it also switches the app to the local source
+/// and calls that function afterwards.
+fn prompt_folder(offline: Option<fn(&mut App)>, cx: &mut App) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
@@ -36,6 +48,13 @@ pub(crate) fn choose_folder(cx: &mut App) {
         if paths.is_empty() {
             return;
         }
+        if let Some(then) = offline {
+            cx.update(|cx| {
+                let session = Sonora::global(cx).session.clone();
+                session.update(cx, |session, cx| session.use_local(cx));
+                then(cx);
+            });
+        }
         library.update(cx, |library, cx| library.add_local_folders(paths, cx));
     })
     .detach();
@@ -43,9 +62,21 @@ pub(crate) fn choose_folder(cx: &mut App) {
 
 /// Asks for an M3U or M3U8 file and reads it into a new local playlist.
 pub(crate) fn import_playlist(cx: &mut App) {
+    import_from(false, cx);
+}
+
+/// Asks for a folder of music and turns it, subfolders included, into a new local playlist.
+pub(crate) fn playlist_from_folder(cx: &mut App) {
+    import_from(true, cx);
+}
+
+/// Asks for one file, or one folder when `folder` is set, and hands it to the library's import.
+/// The two take separate dialogs, since Windows and the XDG portal pick only folders once
+/// folders are allowed at all.
+fn import_from(folder: bool, cx: &mut App) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
+        files: !folder,
+        directories: folder,
         multiple: false,
         prompt: None,
     });

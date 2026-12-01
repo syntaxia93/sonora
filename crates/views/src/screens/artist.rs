@@ -4,9 +4,9 @@ use std::rc::Rc;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Pixels, Point, Render, ScrollHandle,
-    ScrollWheelEvent, SharedString, WeakEntity, Window, div, linear_color_stop, linear_gradient,
-    point, px, relative,
+    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Pixels, Point, Render, ScrollEvent,
+    ScrollHandle, SharedString, WeakEntity, Window, div, linear_color_stop, linear_gradient, point,
+    px, relative,
 };
 
 use crate::chrome::Chrome;
@@ -180,7 +180,6 @@ impl ArtistView {
                 .capabilities()
                 .playcounts,
         );
-        let scroll = scrollbar.read(cx).scroll().clone();
         let table = cx.new(|cx| {
             let menu_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
             crate::shared::tracks::follow_downloads(cx);
@@ -201,13 +200,14 @@ impl ArtistView {
                     Some(Origin::artist(detail.id()?).named(name))
                 }
             })
-            .with_liked(Sonora::global(cx).library.clone());
+            .with_liked(Sonora::global(cx).library.clone())
+            .with_artist(detail.clone());
             let source = source.table(cx.weak_entity());
             let mut delegate = TableDelegate::new(source, width, cx);
             delegate.set_layout(saved, cx);
             delegate.set_limit(Some(LISTED), cx);
             delegate.set_sorting(sorting.flatten(), cx);
-            TableState::new(delegate, cx).follow(scroll)
+            TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
 
         cx.subscribe(&detail, |_, _, event, cx| {
@@ -527,6 +527,9 @@ impl ArtistView {
                 .child(picture(top).blur(blur))
         });
 
+        // The box meets the sheet's top corners, and the frame that rounds them only paints over
+        // the page, which a see-through window cannot hide. The box takes their curve itself.
+        let corners = crate::chrome::Chrome::sheet_corners(cx);
         Some(
             div()
                 .absolute()
@@ -535,6 +538,9 @@ impl ArtistView {
                 .right(-inset)
                 .h(height)
                 .overflow_hidden()
+                .rounded_tl(corners.top_left)
+                .rounded_tr(corners.top_right)
+                .clip_corners()
                 .fade_edges(Pixels::ZERO, below)
                 .map(|this| match wash {
                     Some(wash) => this.child(picture(Pixels::ZERO).blur(wash)),
@@ -562,17 +568,17 @@ impl ArtistView {
 
     fn favorite_button(&self, cx: &App) -> Option<Button> {
         let theme = *cx.theme();
+        let target = self.saved_artist(cx)?;
         // A provider with no followed artists has nothing for this to toggle.
         if !Sonora::global(cx)
             .session
             .read(cx)
-            .capabilities()
+            .capabilities_of(Shelf::of(&target.id))
             .follow_artists
         {
             return None;
         }
         let library = Sonora::global(cx).library.clone();
-        let target = self.saved_artist(cx)?;
         let saved = library.read(cx).saved_artist(&target.id);
 
         let heart = Button::new("artist-toggle-library")
@@ -628,7 +634,7 @@ impl ArtistView {
             return Pixels::ZERO;
         }
 
-        let grid = CardGrid::layout(self.width);
+        let grid = CardGrid::layout(self.width, window);
         let card = Card::tile_height(grid.card, window, cx);
         card * rows as f32 + release_gap(window) * rows.saturating_sub(1) as f32
     }
@@ -668,12 +674,7 @@ impl ArtistView {
         self.release_padding_offset = offset;
     }
 
-    fn release_scroll(
-        &mut self,
-        event: &ScrollWheelEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn release_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let upward = event.delta.pixel_delta(window.line_height()).y;
         if upward <= Pixels::ZERO || self.release_padding <= Pixels::ZERO {
             return;
@@ -704,7 +705,7 @@ impl ArtistView {
     /// so the same releases stay where they were. The row heights are uniform here, so the
     /// anchor is the first card of that row and nothing but the packing has to be remembered.
     fn hold_releases(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let grid = CardGrid::layout(self.width);
+        let grid = CardGrid::layout(self.width, window);
         let columns = grid.columns.max(1);
         let tile = Card::tile_height(grid.card, window, cx);
         let (was_columns, was_tile) = (self.release_columns, self.release_tile);
@@ -764,7 +765,7 @@ impl ArtistView {
             false => cards::release_filters(local, albums.iter().map(|album| album.release_type)),
         };
 
-        let grid = CardGrid::layout(self.width);
+        let grid = CardGrid::layout(self.width, window);
         let gap = release_gap(window);
         let releases = match loading {
             true => div()
@@ -772,7 +773,7 @@ impl ArtistView {
                 .flex_col()
                 .gap(gap)
                 .children((0..RELEASE_ROWS).map(|row| {
-                    CardGrid::new(self.width).children((0..grid.columns).map(move |column| {
+                    CardGrid::new(grid).children((0..grid.columns).map(move |column| {
                         let index = row * grid.columns + column;
                         Card::skeleton(("artist-release-skeleton", index))
                             .tile(grid.card)
@@ -795,7 +796,6 @@ impl ArtistView {
                 let rows = shown.len().div_ceil(columns);
                 let total = shown.len();
                 let height = Card::tile_height(grid.card, window, cx);
-                let width = self.width;
                 let card = grid.card;
                 let opened = cx.entity().downgrade();
                 let lead = self.release_lead.clone();
@@ -830,7 +830,7 @@ impl ArtistView {
                             )
                         });
 
-                        CardGrid::new(width).children(cards).into_any_element()
+                        CardGrid::new(grid).children(cards).into_any_element()
                     })
                     .into_any_element()
             }
@@ -926,7 +926,7 @@ impl ArtistView {
         notify: &Rc<dyn Fn(&mut App)>,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        let grid = CardGrid::layout(self.width);
+        let grid = CardGrid::layout(self.width, window);
         let card = grid.card;
         let columns = grid.columns.max(1);
         let detail = self.detail.read(cx);
@@ -1427,7 +1427,7 @@ impl Render for ArtistView {
             .px(inset)
             .pt(inset)
             .pb(inset)
-            .on_scroll_wheel(cx.listener(Self::release_scroll))
+            .on_scroll(cx.listener(Self::release_scroll))
             .child(
                 div()
                     .relative()

@@ -11,8 +11,17 @@ settings-player-bar-layout = Layout
 settings-player-bar-layout-detail = Arrange the track information, playback controls and progress bar
 settings-player-bar-classic = Classic
 settings-player-bar-compact = Compact
+settings-player-bar-compact-needs-bar = The island is already as low as Compact. Turn off Island to use it
 settings-player-bar-centered = Centered
+settings-player-bar-minimal = Minimal
 settings-player-bar-island = Island
+settings-player-bar-island-detail = Float the player bar over the page as a rounded pill in the layout you picked, on wide windows only or whenever the window has room for it
+settings-player-bar-island-off = Off
+settings-player-bar-island-wide = Wide windows
+settings-player-bar-island-fits = When it fits
+settings-player-bar-island-page = Center on page
+settings-player-bar-island-page-detail = Keep the island in the middle of the page between the sidebars. Off, it stays in the middle of the window
+settings-player-bar-island-page-needs-island = Turn on Island to choose where it stands
 settings-player-bar-transparent = Transparent player bar
 settings-player-bar-transparent-detail = Let pages and sidebars scroll underneath a frosted player bar
 settings-player-bar-transparent-needs-blur = Turn on Blur UI to let pages scroll underneath a frosted player bar
@@ -165,9 +174,12 @@ settings-startup-detail = The screen Sonora opens on launch
 settings-provider = Provider
 settings-provider-detail = The provider Sonora opens on launch
 settings-provider-last-used = Last used
+settings-provider-account = { $provider } · { $account }
 settings-entries = Sidebar entries
 settings-entries-detail = The sections listed in the sidebar
 settings-entries-pick = Choose entries
+settings-row-size = Row height
+settings-row-size-detail = How tall the rows of song lists stand
 settings-language = Language
 settings-language-detail = The language Sonora uses across the interface
 settings-language-system = System
@@ -183,10 +195,6 @@ settings-server-side-decorations-detail = Let the compositor draw the title bar,
 settings-typeface-loading = Loading…
 settings-window-controls = Window controls
 settings-window-controls-detail = Draw minimise, maximise and close in the title bar
-settings-traffic-light-controls = Traffic light controls
-settings-traffic-light-controls-detail = Draw minimise, maximise and close as colored dots
-settings-window-rounding = Window corners
-settings-window-rounding-detail = How rounded the window's own corners are
 settings-controls-side = Controls side
 settings-controls-side-detail = Which end of the title bar the controls sit on
 settings-close-to-tray = Keep running in the background
@@ -208,6 +216,8 @@ settings-spotify-connect-custom-detail = The name to show. Left empty, Sonora an
 settings-spotify-connect-detail = List Sonora in the device picker of Spotify's apps, so you can control it from your phone and Spotify shows what you play
 settings-jellyfin-remote = Let Jellyfin apps control Sonora
 settings-jellyfin-remote-detail = List Sonora among the devices Jellyfin's apps and dashboard can control, and play on your other Jellyfin apps from the devices menu
+settings-youtube-cast = Cast to devices on your network
+settings-youtube-cast-detail = Look for TVs and speakers with YouTube on your network, so you can hand playback to them from the devices menu. They keep playing after Sonora closes
 settings-discord = Show on Discord
 settings-discord-detail = Put the track you are playing on your Discord profile
 settings-discord-name = Status name
@@ -286,6 +296,10 @@ settings-stream-bitrate-hourly = About { $megabytes } MB an hour
 settings-stream-bitrate-unlimited-detail = Each file at its own bitrate
 settings-subsonic-library = Library
 settings-subsonic-library-all = All libraries
+settings-subsonic-library-several = { $count ->
+    [one] { $count } library
+   *[other] { $count } libraries
+}
 settings-subsonic-library-unnamed = Library { $id }
 settings-subsonic-library-unavailable = Not on this server anymore
 settings-output-device = Output device
@@ -406,6 +420,8 @@ settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Highlight lyrics word by word when timing is available
 settings-blur-lyrics = Blur inactive lines
 settings-blur-lyrics-detail = Blur upcoming and previous lines in the lyrics panel
+settings-scroll-plain-lyrics = Auto-scroll plain lyrics
+settings-scroll-plain-lyrics-detail = Scroll lyrics without timing over the length of the song
 settings-lyrics-sample-first = Arbitrary data
 settings-lyrics-sample-second = Insert funny text right here
 settings-lyrics-sample-japanese = ここに面白い文章を入れてください
@@ -430,7 +446,6 @@ settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
 settings-lyrics-provider-apple-music = Apple Music
-settings-lyrics-provider-musixmatch = Musixmatch
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -442,6 +457,7 @@ settings-group-interface = Interface
 settings-group-streaming = Streaming
 settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin remote control
+settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sessions
 settings-sessions-button = Show the Sessions button
 settings-sessions-official = Use the official Sonora Sessions server
@@ -453,6 +469,10 @@ settings-accounts-detail = The services this device can play from
 settings-provider-current = In use
 settings-provider-signed-in = Signed in
 settings-provider-sign-in = Sign in
+settings-provider-guest-sign-in = Guest / Sign in
+settings-provider-add-server = Add server
+settings-provider-accounts = Accounts
+settings-provider-status-account = { $status } · { $account }
 settings-profile-account = { $provider } · { $account }
 settings-sign-out = Sign out
 settings-lastfm = Last.fm
@@ -487,7 +507,10 @@ settings-choose-folder = Choose folder…
 settings-add-folder = Add folder
 settings-remove-folder = Remove folder
 settings-open-folder = Open folder
+settings-update-metadata = Update metadata
+settings-update-metadata-tooltip = Only updates the songs where Date Modified has been changed
 settings-rescan = Rescan
+settings-rescan-tooltip = Full library rescan
 settings-scan-walking = Scanning…
 settings-scan-done = Done in { $seconds }s
 settings-version = Version
@@ -499,10 +522,15 @@ settings-license = License
 settings-license-detail = GNU General Public License version 3 or later
 settings-source = Source code
 settings-source-detail = The corresponding source for this build
-settings-team = Team
+settings-team = Built with ❤️ by
 settings-role-lead-maintainer = Lead Maintainer
 settings-role-maintainer = Maintainer
 settings-role-contributor = Contributor
+# Under the team, beside the faces of a few of them.
+settings-team-others = { $count ->
+    [one] and { $count } other contributor
+   *[other] and { $count } other contributors
+}
 settings-notice = Copyright © 2026 Sonora Contributors. Sonora comes with absolutely no warranty. It is free software, and you are welcome to redistribute it under the terms of the GNU General Public License version 3 or later. Sonora is unofficial and is not affiliated with Spotify AB.
 
 # themes
@@ -518,6 +546,11 @@ corners-square = Square
 corners-subtle = Subtle
 corners-rounded = Rounded
 corners-round = Round
+
+# row height
+row-size-compact = Compact
+row-size-regular = Regular
+row-size-spacious = Spacious
 
 # motion
 motion-system = System

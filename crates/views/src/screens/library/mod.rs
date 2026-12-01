@@ -235,6 +235,9 @@ pub struct LibraryView {
     card_heading: Pixels,
     card_rows: Rc<[DeckRow]>,
     cards_dirty: bool,
+    /// The tables, by section slot, whose rows changed since they were last read. Only the
+    /// shown section reads its rows again, and the others wait until they are shown.
+    stale: [bool; 4],
     /// The album cards drawn as views of their own, shared with the deck that draws them.
     album_tiles: Rc<RefCell<AlbumTiles>>,
     card_scrollbar: Entity<Scrollbar>,
@@ -272,7 +275,6 @@ impl LibraryView {
 
         let id = cx.entity_id();
         let scrollbar = cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id));
-        let scroll = scrollbar.read(cx).scroll().clone();
 
         let songs = cx.new(|cx| {
             let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
@@ -301,7 +303,7 @@ impl LibraryView {
             if let Some(sorting) = sorting {
                 delegate.set_sorting(sorting, cx);
             }
-            TableState::new(delegate, cx).follow(scroll.clone())
+            TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
         let albums = cx.new(|cx| {
             let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
@@ -315,7 +317,7 @@ impl LibraryView {
             if let Some(sorting) = sorting {
                 delegate.set_sorting(sorting, cx);
             }
-            TableState::new(delegate, cx).follow(scroll.clone())
+            TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
         let playlists = cx.new(|cx| {
             let source = PlaylistSource::shelved(library.clone(), playback.clone());
@@ -327,7 +329,7 @@ impl LibraryView {
             if let Some(sorting) = sorting {
                 delegate.set_sorting(sorting, cx);
             }
-            TableState::new(delegate, cx).follow(scroll.clone())
+            TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
         let artists = cx.new(|cx| {
             let source = ArtistSource::shelved(library.clone(), playback.clone());
@@ -339,12 +341,11 @@ impl LibraryView {
             if let Some(sorting) = sorting {
                 delegate.set_sorting(sorting, cx);
             }
-            TableState::new(delegate, cx).follow(scroll)
+            TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
 
         cx.observe(&library, |this, _, cx| {
             this.rebuild(cx);
-            this.restore(cx);
             cx.notify();
         })
         .detach();
@@ -353,12 +354,8 @@ impl LibraryView {
         let downloads = Sonora::global(cx).downloads.clone();
         cx.subscribe(&downloads, |this, _, _: &DownloadsChanged, cx| {
             let kept = Network::offline(cx);
-            for table in this.tables() {
-                if kept || table.narrowed(cx) {
-                    table.rebuild(cx);
-                }
-            }
-            this.cards_dirty = true;
+            let stale = Section::ALL.map(|section| kept || this.table(section).narrowed(cx));
+            this.invalidate(stale, cx);
             cx.notify();
         })
         .detach();
@@ -463,6 +460,7 @@ impl LibraryView {
             card_heading: Pixels::ZERO,
             card_rows: Rc::from([]),
             cards_dirty: true,
+            stale: [false; 4],
             album_tiles: Rc::new(RefCell::new(AlbumTiles::new("library-album"))),
             card_scrollbar,
             scrollbar,
@@ -539,9 +537,10 @@ impl LibraryView {
         page::store(&self.settings.clone(), self.table(section), key, key, cx);
     }
 
-    /// Fills filter axes the storage names but the tables have not narrowed yet. This runs at
-    /// construction and whenever the library reloads, so a range saved before its rows arrived
-    /// still lands once the bounds are known.
+    /// Fills filter axes the storage names but the tables have not narrowed yet, for every
+    /// section at construction. `freshen` does it again for a section whenever it reads that
+    /// section's rows, so a range saved before its rows arrived still lands once the bounds are
+    /// known.
     fn restore(&mut self, cx: &mut Context<Self>) {
         for section in Section::ALL {
             let key = section.key();
@@ -679,6 +678,7 @@ impl LibraryView {
             self.cards_dirty = true;
         }
         self.section = section;
+        self.freshen(cx);
         if self.mode() == Mode::List {
             self.table(section).set_width(self.width, cx);
         }
@@ -924,11 +924,42 @@ impl LibraryView {
         }
     }
 
+    /// Marks every table's rows as out of date after the library changed. See `invalidate`.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.invalidate([true; 4], cx);
+    }
+
+    /// Marks the tables `stale` picks, by section slot, as out of date. The shown section reads
+    /// its rows again at once while the library page is on screen, and every other table waits
+    /// for `freshen` to meet it, so a like does not sort four lists nobody is looking at.
+    fn invalidate(&mut self, stale: [bool; 4], cx: &mut Context<Self>) {
         self.cards_dirty = true;
-        for table in self.tables() {
-            table.rebuild(cx);
+        for section in Section::ALL {
+            self.stale[section.slot()] |= stale[section.slot()];
         }
+        if matches!(
+            router::trail(cx).read(cx).current(),
+            Destination::Library(_)
+        ) {
+            self.freshen(cx);
+        }
+    }
+
+    /// Reads the shown section's rows again if they changed since it last did, then fills the
+    /// filters its storage names, whose bounds may only now be known.
+    fn freshen(&mut self, cx: &mut Context<Self>) {
+        let section = self.section;
+        if !std::mem::take(&mut self.stale[section.slot()]) {
+            return;
+        }
+        self.cards_dirty = true;
+        self.table(section).rebuild(cx);
+        page::restore(
+            &self.settings.clone(),
+            self.table(section),
+            section.key(),
+            cx,
+        );
     }
 
     /// Whether the shown section is still loading its first rows, the one time the page draws
@@ -942,7 +973,7 @@ impl LibraryView {
     fn pending_cards(&self, window: &Window, cx: &App) -> AnyElement {
         let inset = cx.theme().metrics.inset;
         let room = cells::content_width(window, page::reserved(inset), cx);
-        let layout = CardGrid::layout(room);
+        let layout = CardGrid::layout(room, window);
         let gap = deck_gap(window);
         let tile = Card::tile_height(layout.card, window, cx);
         let rows = (window.viewport_size().height / (tile + gap))
@@ -962,7 +993,7 @@ impl LibraryView {
                     .px(inset)
                     .gap(gap)
                     .children((0..rows).map(|row| {
-                        CardGrid::new(room).children((0..layout.columns).map(move |column| {
+                        CardGrid::new(layout).children((0..layout.columns).map(move |column| {
                             Card::skeleton(("library-pending", row * layout.columns + column))
                                 .tile(layout.card)
                                 .when(circle, Card::circle)
@@ -977,7 +1008,7 @@ impl LibraryView {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
         let room = cells::content_width(window, page::reserved(inset), cx);
-        let layout = CardGrid::layout(room);
+        let layout = CardGrid::layout(room, window);
         let columns = layout.columns;
         let card = layout.card;
 
@@ -988,9 +1019,10 @@ impl LibraryView {
         let depth =
             (scrolled(&scroll) - deck_lead(&self.card_rows, inset, window)).max(Pixels::ZERO);
 
-        let repacked = self.card_columns != columns
-            || (self.card_tile - tile).abs() >= px(0.5)
-            || (self.card_heading - heading).abs() >= px(0.5);
+        // Any change in a row's height counts, since a slow resize grows every row above the
+        // top by less than a pixel per frame and the deck would drift by their sum.
+        let repacked =
+            self.card_columns != columns || self.card_tile != tile || self.card_heading != heading;
         // A deck still at its top stays there, since only a row scrolled into needs holding.
         let anchor =
             (repacked && self.card_columns != 0 && !self.cards_dirty && depth > Pixels::ZERO)
@@ -1084,7 +1116,7 @@ impl LibraryView {
                             }
                             DeckRow::Cards(cards) => {
                                 let row = match section {
-                                    Section::Songs => CardGrid::new(room)
+                                    Section::Songs => CardGrid::new(layout)
                                         .children(cards.iter().filter_map(|&(display, row)| {
                                             view.read(cx).track_card(display, row, card, cx)
                                         }))
@@ -1093,15 +1125,15 @@ impl LibraryView {
                                         let looks = view.read(cx).album_looks(cards, card, cx);
                                         tiles
                                             .borrow_mut()
-                                            .row(room, tile, looks, &playback, cx)
+                                            .row(layout, tile, looks, &playback, cx)
                                             .into_any_element()
                                     }
-                                    Section::Playlists => CardGrid::new(room)
+                                    Section::Playlists => CardGrid::new(layout)
                                         .children(cards.iter().filter_map(|&(display, row)| {
                                             view.read(cx).playlist_card(display, row, card, cx)
                                         }))
                                         .into_any_element(),
-                                    Section::Artists => CardGrid::new(room)
+                                    Section::Artists => CardGrid::new(layout)
                                         .children(cards.iter().filter_map(|&(display, row)| {
                                             view.read(cx).artist_card(display, row, card, cx)
                                         }))
@@ -1260,6 +1292,7 @@ impl LibraryView {
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.freshen(cx);
         self.resize(window, cx);
         self.album_tiles.borrow_mut().sweep();
 

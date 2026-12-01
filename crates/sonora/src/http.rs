@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 use std::fs::{self, FileTimes, OpenOptions};
 use std::future::Future;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -45,8 +44,6 @@ const RECHECK_TIMEOUT: Duration = Duration::from_secs(4);
 /// requests a second look at a cover would make, so it is emptied whole rather than trimmed.
 const CHECKED_ITEMS: usize = 4096;
 
-static TEMP_FILE: AtomicU64 = AtomicU64::new(0);
-
 type Sent = Pin<Box<dyn Future<Output = Result<Response<AsyncBody>>> + Send>>;
 
 pub struct Client {
@@ -72,7 +69,7 @@ impl Client {
             handle.spawn_blocking(move || with_cache(&cache, |cache| cache.sweep()));
         }
         Self {
-            inner: reqwest::Client::builder()
+            inner: music::tls::preconfigure(reqwest::Client::builder())
                 .user_agent(USER_AGENT)
                 .connect_timeout(CONNECT_TIMEOUT)
                 .read_timeout(READ_TIMEOUT)
@@ -462,20 +459,13 @@ impl DiskCache {
 
         let path = self.path(url);
         let previous = fs::metadata(&path).map_or(0, |metadata| metadata.len());
-        let key = key(url);
-        let temporary = self.root.join(format!(
-            ".{key}.tmp-{}-{}",
-            std::process::id(),
-            TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let written = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, &entry))
-            .and_then(|()| fs::rename(&temporary, &path));
+        let written = (|| {
+            let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
+            file.write_all(&entry)?;
+            file.persist(&path)?;
+            std::io::Result::Ok(())
+        })();
         if let Err(error) = written {
-            fs::remove_file(&temporary).ok();
             log::debug!("artwork: cannot write a disk cache entry: {error}");
             return;
         }
@@ -613,30 +603,11 @@ fn read(body: AsyncBody) -> Result<Option<Vec<u8>>> {
 mod tests {
     use super::*;
 
-    struct Temporary(PathBuf);
-
-    impl Temporary {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "sonora-image-cache-test-{}-{}",
-                std::process::id(),
-                TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for Temporary {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).ok();
-        }
-    }
-
     #[test]
     fn reads_a_cached_image_and_refreshes_its_age() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         cache.put("https://example.com/cover", b"image", &Stored::default());
 
         let path = cache.path("https://example.com/cover");
@@ -659,8 +630,9 @@ mod tests {
 
     #[test]
     fn removes_expired_images() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         cache.put("expired", b"old", &Stored::default());
         let expired = cache.path("expired");
         OpenOptions::new()
@@ -676,8 +648,9 @@ mod tests {
 
     #[test]
     fn evicts_the_least_recently_used_image_at_the_size_limit() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 200, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 200, Duration::from_secs(60)).unwrap();
         let old_image = [b'x'; 130];
         let new_image = [b'y'; 130];
         cache.put("old", &old_image, &Stored::default());
@@ -700,8 +673,9 @@ mod tests {
 
     #[test]
     fn keeps_the_validators_a_server_gave_an_image() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         let stored = Stored {
             etag: Some("\"6814b7f7f2d28017\"".to_owned()),
             modified: Some("Thu, 08 Oct 2026 07:28:14 GMT".to_owned()),
@@ -725,8 +699,9 @@ mod tests {
 
     #[test]
     fn reads_an_entry_written_before_the_header() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         let path = cache.path("https://example.com/cover");
         fs::write(&path, b"image").unwrap();
 
@@ -741,8 +716,9 @@ mod tests {
 
     #[test]
     fn a_server_that_asks_for_a_recheck_is_asked_once_the_window_passes() {
-        let root = Temporary::new();
-        let cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         let url = "https://example.com/cover";
         let old = SystemTime::now() - Duration::from_secs(2 * RECHECK_AFTER.as_secs());
 
@@ -762,8 +738,9 @@ mod tests {
 
     #[test]
     fn a_cover_checked_this_run_is_not_checked_again() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         let url = "https://example.com/cover";
         let stored = Stored {
             revalidate: true,

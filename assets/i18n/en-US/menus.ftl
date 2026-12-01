@@ -1,6 +1,7 @@
 # track menu
 menu-new-playlist = New playlist
 menu-import-playlist = Import playlist…
+menu-playlist-from-folder = Playlist from folder…
 menu-no-playlists = No playlists
 menu-search-playlists = Search a playlist
 menu-save-library = Library
@@ -130,7 +131,10 @@ cover-zoom-fit = Fit to window
 
 # confirm
 confirm-delete-track-files-title = Delete track files?
-confirm-delete-track-files = The file(s) will be permanently deleted from disk. This cannot be undone.
+confirm-delete-track-files = { $count ->
+    [one] The file will be permanently deleted from disk. This cannot be undone.
+   *[other] The { $count } files will be permanently deleted from disk. This cannot be undone.
+    }
 confirm-uninstall-widevine-title = Uninstall the Widevine module?
 confirm-uninstall-widevine = Sonora deletes the copy it downloaded from Google. Apple Music tracks stop playing until it is downloaded again.
 confirm-remove-soloist-title = Remove Soloist?
@@ -138,3 +142,6 @@ confirm-remove-soloist = Sonora deletes the Soloist program, your API key and it
 confirm-remove-downloads-title = Remove all downloads?
 confirm-remove-downloads = Every song you downloaded is deleted from this computer, from every service. They stream again until you download them once more.
 confirm-delete-named = Delete “{ $name }”? This cannot be undone.
+confirm-open-website-title = Open a website?
+confirm-open-website = This opens { $url } in your browser.
+confirm-continue = Continue

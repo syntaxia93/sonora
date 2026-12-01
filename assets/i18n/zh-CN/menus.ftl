@@ -1,6 +1,7 @@
 # track menu
 menu-new-playlist = 新建播放列表
 menu-import-playlist = 导入播放列表…
+menu-playlist-from-folder = 从文件夹创建播放列表…
 menu-no-playlists = 没有播放列表
 menu-search-playlists = 搜索播放列表
 menu-save-library = 音乐库
@@ -125,7 +126,10 @@ cover-zoom-fit = 适应窗口
 
 # confirm
 confirm-delete-track-files-title = 删除歌曲文件？
-confirm-delete-track-files = 文件将从磁盘上永久删除，此操作无法撤销。
+confirm-delete-track-files = { $count ->
+    [one] 文件将从磁盘上永久删除。此操作无法撤销。
+   *[other] 这 { $count } 个文件将从磁盘上永久删除。此操作无法撤销。
+    }
 confirm-uninstall-widevine-title = 卸载 Widevine 模块？
 confirm-uninstall-widevine = Sonora 会删除从 Google 下载的副本。在重新下载之前，Apple Music 的歌曲将无法播放。
 confirm-remove-soloist-title = 移除 Soloist？
@@ -133,3 +137,6 @@ confirm-remove-soloist = Sonora 将删除 Soloist 程序、你的 API 密钥及�
 confirm-remove-downloads-title = 移除全部下载？
 confirm-remove-downloads = 你下载的所有歌曲都会从这台电脑上删除，包括每个服务下的。在你重新下载之前，它们会改为在线播放。
 confirm-delete-named = 删除“{ $name }”？此操作无法撤销。
+confirm-open-website-title = 打开网站？
+confirm-open-website = 将在浏览器中打开 { $url }。
+confirm-continue = 继续

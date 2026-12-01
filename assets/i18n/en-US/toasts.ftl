@@ -17,13 +17,16 @@ toast-track-moved = Moved to { $name }
 toast-track-removed-unnamed = Removed from the playlist
 toast-playlist-failed = That change could not be saved
 toast-playlist-busy = Another change is still running
+toast-playlist-load-before-removing = Load the full playlist before removing tracks
 toast-playlist-signed-out = Sign in to change playlists
+toast-guest-refused = Sign in to your { $name } account to do that
 toast-playlist-imported = Imported { $name }
 toast-playlist-imported-partly = Imported { $name }, leaving out { $count ->
         [one] one song
        *[other] { $count } songs
     } not in your library
 toast-playlist-import-empty = None of the songs in { $name } are in your library
+toast-playlist-folder-unscanned = { $name } is not one of your music folders
 toast-playlist-exported = Playlist exported
 toast-file-dialog-failed = Could not open the file dialog
 toast-queued-track = { $name } added to the queue
@@ -39,6 +42,7 @@ toast-queued-artist = Artist added to the queue
 toast-next-artist = Artist plays next
 toast-last-artist = Artist plays last
 toast-queue-failed = That could not be added to the queue
+toast-transfer-failed = Could not play on that device
 toast-queue-local-elsewhere = Local files cannot be queued on another device
 toast-queued-tracks = { $count ->
     [one] { $count } track added to the queue
@@ -185,6 +189,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Fix line { $name } of settings.json to save changes
 toast-tray-unavailable = There is no system tray to put the icon in
 toast-link-copied = Link copied
+toast-lyrics-copied = Lyrics copied
 toast-link-sign-in = Sign in to { $name } to open this link
 toast-keybind-taken = { $name } no longer has that shortcut
 toast-link-unreadable = That link does not lead anywhere Sonora can open
@@ -202,6 +207,10 @@ toast-library-scanned = { $count ->
    *[other] Library scanned, { $count } songs found
 }
 toast-scan-failed = Your music folders could not be scanned
+toast-scan-issues = { $count ->
+    [one] One music file or folder could not be read
+   *[other] { $count } music files or folders could not be read
+}
 toast-folder-removed = Removed { $name }
 toast-folder-missing = { $name } is no longer on disk
 toast-history-removed = { $count ->

@@ -65,6 +65,16 @@ impl Item {
             Self::Track(track) => menus.for_track(track, cx),
         }
     }
+
+    /// The pin the item hauls when it is dragged, as its card or row does.
+    pub(crate) fn pin(&self) -> Option<Pin> {
+        match self {
+            Self::Album(album) => album.pin(),
+            Self::Playlist(playlist) => playlist.pin(),
+            Self::Artist(artist) => artist.pin(),
+            Self::Track(track) => track.pin(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -143,7 +153,7 @@ impl ItemMenu {
         {
             return self.build(tracks, None, None, None, columns, cx);
         }
-        let remove = match ids.is_empty() {
+        let remove = match ids.is_empty() || !detail.read(cx).playlist_tracks_complete() {
             true => MenuItem::new(
                 "remove-from-playlist",
                 t!("menu-remove-tracks-from-playlist", count = count),
@@ -375,8 +385,12 @@ impl ItemMenu {
             QueuePlacement::Last,
         );
         // A provider that lists no station tracks gets no station item at all, rather than one
-        // that plays the seed and stops.
-        let stations = Sonora::global(cx).session.read(cx).capabilities().radio;
+        // that plays the seed and stops. The provider asked is the one holding the track.
+        let stations = Sonora::global(cx)
+            .session
+            .read(cx)
+            .capabilities_of(shelf)
+            .radio;
         let radio = match (many || !stations, track.id.is_some() && track.playable) {
             (true, _) => None,
             (false, true) => {
@@ -1024,14 +1038,14 @@ pub(crate) fn album_menu(
     )
 }
 
-/// The tiles of an artist menu: the follow heart where the provider can follow artists, and the
-/// pin.
+/// The tiles of an artist menu: the follow heart where the provider holding the artist can follow
+/// artists, and the pin.
 fn artist_tiles(artist: &SavedArtist, cx: &App) -> Vec<Tile> {
     let sonora = Sonora::global(cx);
     let follow = sonora
         .session
         .read(cx)
-        .capabilities()
+        .capabilities_of(Shelf::of(&artist.id))
         .follow_artists
         .then(|| {
             let state = sonora.library.read(cx);
@@ -1280,11 +1294,16 @@ pub(crate) fn item_menu(
 ) -> Menu {
     let library = Sonora::global(cx).library.clone();
     let built = match pin.kind {
-        PinKind::Album => library
-            .read(cx)
-            .album(&pin.id)
-            .cloned()
-            .map(|album| album_menu(album, playback.clone(), tracks, cx)),
+        PinKind::Album => Some(album_menu(
+            library
+                .read(cx)
+                .album(&pin.id)
+                .cloned()
+                .unwrap_or_else(|| pinned_album(pin)),
+            playback.clone(),
+            tracks,
+            cx,
+        )),
         PinKind::Playlist => library
             .read(cx)
             .playlist(&pin.id)
@@ -1305,6 +1324,17 @@ pub(crate) fn item_menu(
     };
 
     built.unwrap_or_else(|| sparse_menu(pin, playback, cx))
+}
+
+/// An album pinned from outside the library, such as from a song's row, rebuilt from what its
+/// pin keeps so it still gets the full album menu.
+fn pinned_album(pin: &Pin) -> Album {
+    Album {
+        id: pin.id.clone(),
+        name: pin.title.clone(),
+        cover: pin.cover.clone(),
+        ..Default::default()
+    }
 }
 
 pub(crate) fn pinned_artist(pin: &Pin) -> SavedArtist {
@@ -1523,7 +1553,8 @@ fn share_link(kind: MediaKind, id: Option<&str>, cx: &App) -> Result<String, &'s
 }
 
 /// The menu behind the playlists of the library page, which creates a playlist on `shelf`,
-/// a smart one where its provider takes them, or imports an M3U file into the local shelf.
+/// a smart one where its provider takes them, or imports a playlist file or a folder of music
+/// into the local shelf.
 pub(crate) fn new_playlist_menu(
     shelf: Shelf,
     on_create: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -1536,6 +1567,8 @@ pub(crate) fn new_playlist_menu(
             .read(cx)
             .capabilities_of(shelf)
             .smart_playlists;
+    // An import lands on the local shelf, which only exists once a music folder is configured.
+    let importable = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
     Menu::new("playlist-background-menu")
         .item(
             MenuItem::new("create-playlist", t!("menu-new-playlist"))
@@ -1549,11 +1582,16 @@ pub(crate) fn new_playlist_menu(
                     SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
                 })
         }))
-        .item(
+        .items(importable.then(|| {
             MenuItem::new("import-playlist", t!("menu-import-playlist"))
                 .icon("icons/file-music.svg")
-                .on_click(|_, _, cx| local::import_playlist(cx)),
-        )
+                .on_click(|_, _, cx| local::import_playlist(cx))
+        }))
+        .items(importable.then(|| {
+            MenuItem::new("playlist-from-folder", t!("menu-playlist-from-folder"))
+                .icon("icons/folder-open.svg")
+                .on_click(|_, _, cx| local::playlist_from_folder(cx))
+        }))
 }
 
 /// The whole album or playlist a download tile acts on.

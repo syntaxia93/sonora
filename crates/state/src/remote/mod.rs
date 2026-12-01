@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -30,6 +31,9 @@ const ARTWORK: &str = "artwork";
 /// How many covers the artwork folder keeps. The widget shows only the current track's, so the
 /// rest just save a download when the listener goes back.
 const KEPT_COVERS: usize = 32;
+/// How long a cover download may take before it is given up and logged, so a stalled request
+/// does not hang until the next track replaces it.
+const COVER_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct Attached {
     _remote: Entity<Remote>,
@@ -283,7 +287,7 @@ impl Remote {
             let fetched = join(io.spawn(async move { artwork(&url).await })).await;
             let path = match fetched {
                 Ok(path) => path,
-                Err(error) => return log::debug!("remote: cannot fetch the cover: {error:#}"),
+                Err(error) => return log::warn!("remote: cannot fetch the cover: {error:#}"),
             };
             this.update(cx, |this, cx| {
                 let current = this.playback.read(cx).shown_track(cx);
@@ -303,9 +307,9 @@ fn is_remote(cover: &str) -> bool {
     cover.starts_with("http://") || cover.starts_with("https://")
 }
 
-/// The cached file for a cover url, downloaded on first sight. The bytes have to decode as an
-/// image before they are kept, so the widget never opens something it cannot draw, and a
-/// stand-in for art the server has not resolved is refused rather than kept as the cover.
+/// The cached file for a cover url, downloaded on first sight. The bytes have to open as an image
+/// of a format the widget draws before they are kept. Only the header is read for that, since
+/// nothing here needs the pixels. A server's temporary stand-in is not kept as the cover.
 async fn artwork(url: &str) -> Result<PathBuf> {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -330,7 +334,10 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         }
     }
 
-    let response = reqwest::get(url)
+    let response = music::tls::client()
+        .get(url)
+        .timeout(COVER_TIMEOUT)
+        .send()
         .await
         .context("cannot request the cover")?
         .error_for_status()
@@ -345,7 +352,9 @@ async fn artwork(url: &str) -> Result<PathBuf> {
     }
     let bytes = response.bytes().await.context("cannot read the cover")?;
     let format = image::guess_format(&bytes).context("cannot tell the cover format")?;
-    image::load_from_memory_with_format(&bytes, format).context("cannot decode the cover")?;
+    image::ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .context("cannot decode the cover")?;
 
     std::fs::create_dir_all(&dir).context("cannot create the artwork cache")?;
     let path = dir.join(&key).with_extension(extension(format));
