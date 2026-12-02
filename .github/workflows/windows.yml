@@ -8,7 +8,7 @@ on:
         description: Version to publish, as a tag and a release title
         type: string
         required: true
-        default: "0.50.3"
+        default: "0.51.1"
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -103,20 +103,22 @@ jobs:
           $env:SONORA_VERSION = $env:VERSION
           $env:SONORA_EXE = (Resolve-Path "target/x86_64-pc-windows-msvc/release/sonora.exe").Path
           $env:SONORA_DIST = (Resolve-Path "dist").Path
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "scripts/windows/sonora.iss"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/windows/sonora.iss"
 
       # The updater verifies this checksum file before running a downloaded installer.
-      - name: write the checksums
+      - name: verify the installer and write its checksum
         shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          Get-ChildItem dist -File |
-            Where-Object { $_.Name -ne "SHA256SUMS" } |
-            ForEach-Object {
-              $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-              "$hash  $($_.Name)"
-            } | Set-Content dist/SHA256SUMS -Encoding ascii
+          $installer = Get-Item -LiteralPath dist/Sonora-Setup.exe
+          if ($installer.VersionInfo.ProductVersion.Trim() -cne $env:VERSION) {
+            throw "installer product version differs from $env:VERSION"
+          }
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" | Set-Content dist/SHA256SUMS -Encoding ascii
 
-      # The release is the one place the installer is handed out from.
+      # gh uploads both assets before publishing, so the updater sees the checksum with the build.
       - name: publish the release
         shell: pwsh
         env:
@@ -125,9 +127,5 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           $tag = "windows-$env:VERSION"
-          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            $notes = "Windows x64 build of this Sonora fork: download the installer below. It needs no administrator rights. The build is unsigned, so SmartScreen asks for 'More info -> Run anyway' the first time."
-            gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:SHA --title $env:VERSION --notes $notes --generate-notes
-          }
-          gh release upload $tag dist/* --clobber --repo $env:GITHUB_REPOSITORY
+          $notes = "Windows x64 build of this Sonora fork: download the installer below. It needs no administrator rights. The build is unsigned, so SmartScreen asks for 'More info -> Run anyway' the first time."
+          gh release create $tag dist/Sonora-Setup.exe dist/SHA256SUMS --repo $env:GITHUB_REPOSITORY --target $env:SHA --title $env:VERSION --notes $notes --generate-notes

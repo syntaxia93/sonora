@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Switch between native Navidrome accounts from the account menu without signing in again.
+
 ### Fixed
 
 - With Offline as the provider, an artist's menu and page have the favorite heart again.

@@ -5,6 +5,9 @@ A native, familiar music streaming client.
 Built with Rust and [GPUI](https://github.com/zed-industries/zed), Zed's UI framework.
 Cargo workspace, edition 2024, resolver 3.
 
+This Windows fork follows the [fork maintenance rules](#windows-fork-maintenance) below for
+checks, upstream syncs, translations and releases.
+
 ## Crate layout
 
 ```
@@ -18,7 +21,7 @@ crates/
   sound/      the real-time sound path: decoders, progressive download, equalizer, analysers,
               paced output queue, output devices (no models, no GPUI)
   engine/     the one playback engine every provider plays through, Spotify included
-  spotify/ youtube/ apple/ tidal/ deezer/ subsonic/ jellyfin/ plex/ local/
+  spotify/ youtube/ apple/ tidal/ deezer/ subsonic/ navidrome/ jellyfin/ plex/ local/
               one crate per provider
   spotifyapis/
               Spotify's own protocol: OAuth, access point, spclient, dealer websocket and protobufs
@@ -104,12 +107,6 @@ sonora → views → state → logic → lyrics → music → sound
   tooltip). Keep ids stable across frames and unique within a list: wrap rows in
   `div().id(("kind", stable_id))` with `aria_position_in_set`/`aria_size_of_set`, never a bare
   row index. Extend `crates/ui/tests/a11y_tree.rs` with every new primitive.
-- **Every interactive element is announced by screen readers.** A node reaches the
-  accessibility tree only with both `.id()` and `.role()`; pair every role with an
-  `aria_label` resolved from Fluent in `render` (icon-only buttons take their name from the
-  tooltip). Keep ids stable across frames and unique within a list: wrap rows in
-  `div().id(("kind", stable_id))` with `aria_position_in_set`/`aria_size_of_set`, never a bare
-  row index. Extend `crates/ui/tests/a11y_tree.rs` with every new primitive.
 - **Network work runs on tokio.** Anything touching `MusicApi`, `spotifyapis` or sockets goes inside
   `Io::global(cx).spawn`, awaited from `cx.spawn` and applied in `this.update` ending with
   `cx.notify()`. Store the returned `Task` in a field and never detach a data load. Network-backed
@@ -124,10 +121,9 @@ sonora → views → state → logic → lyrics → music → sound
   translation table from `scripts/i18n-coverage.py`.
 - **Do not add tests unless asked.** Offering is fine. Existing tests are `#[cfg(test)] mod tests`
   at the bottom of the file they cover. Accessibility regression tests in
-  `crates/ui/tests/a11y_tree.rs` are the exception: extend them with every new primitive. Accessibility regression tests in
   `crates/ui/tests/a11y_tree.rs` are the exception: extend them with every new primitive.
 
-## Building and checks
+## Upstream development environment
 
 ```sh
 nix develop                    # or direnv allow
@@ -213,5 +209,36 @@ nobody can see needs none.
 `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Add to
 `## [Unreleased]` as features land, under `Added`, `Changed` or `Fixed`. Each entry is one short
 line saying what someone using Sonora can now do, since the notes are posted to Discord. Leave out
-implementation details and any work no user can observe. Cutting a release is the
+implementation details and any work no user can observe. Upstream cuts its releases with the
 `release-sonora` skill.
+
+## Windows fork maintenance
+
+- **Checks.** This checkout has no local Rust toolchain. Code changes land through a PR after
+  `ci.yml` passes formatting, clippy with `-D warnings` and `cargo test --workspace --locked`
+  on Windows. Match rustfmt by hand (100 columns, comments are not reflowed, let-chains break
+  before `&&`). Documentation-only changes may go straight to `main`.
+- **Syncs.** Fetch `upstream/main` with `--no-tags`. Start `sync/upstream-X.Y.Z` from fork
+  `main`, merge the upstream commit, then merge the green PR with `--merge` to preserve both
+  parents. Keep `ci.yml`, `pr-labels.yml` and `windows.yml` as the fork's workflows.
+- **Merge review.** Compare each side to the last synced upstream commit, tracking renames.
+  For a file changed on one side alone, verify the merge against that side with
+  `git diff --quiet <side> HEAD -- <file>` (check `$LASTEXITCODE` in PowerShell). Reconcile
+  changes on both sides by hand. Review `crates/navidrome` when provider contracts change,
+  `crates/state/src/cover.rs` when adding session events, and each exhaustive `Slot` match in
+  `crates/views/src/screens/settings/mod.rs` when extending Settings.
+- **Windows state tests.** In `crates/state/src/settings.rs`, drop the store before removing its
+  database so Windows releases the file. Keep the immersive settings implementation above the
+  test module, as clippy requires.
+- **Translations.** Keep `zh-CN` in step with `en-US` in the same change. Restore any English
+  keys still used by fork features and prune keys the app dropped. Regenerate the README table
+  with `scripts/i18n-coverage.py` or its PowerShell equivalent.
+- **Releases.** Match the synced upstream version in `Cargo.toml`, every workspace package in
+  `Cargo.lock` and the default input in `windows.yml`. Dispatch
+  `gh workflow run windows.yml -R syntaxia93/sonora --ref main -f version=X.Y.Z`.
+  The workflow builds `packaging/windows/sonora.iss` and publishes `Sonora-Setup.exe` and
+  `SHA256SUMS` under `windows-X.Y.Z`, titled `X.Y.Z`. Place the Chinese `What's new` section
+  above the generated `What's Changed` notes. Distribute the installer from the release.
+- **Updater.** Keep `crates/state/src/updates` pointed at the fork's latest stable release. It
+  reads the version from `windows-X.Y.Z`, `vX.Y.Z` or the release title and checks the installer
+  against `SHA256SUMS` before running it.
