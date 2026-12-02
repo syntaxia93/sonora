@@ -67,6 +67,7 @@ nav-songs = 歌曲
 nav-albums = 专辑
 nav-playlists = 播放列表
 nav-artists = 歌手
+nav-radio = 电台
 nav-local = 本地音乐
 nav-back = 返回
 nav-forward = 前进
@@ -151,6 +152,9 @@ column-tracks = 歌曲总数
 filter-history = 筛选收听历史
 history-empty = 你播放的歌曲会显示在这里。
 history-not-loaded = 收听历史加载失败。
+filter-stations = 筛选电台
+stations-empty = 输入直播流地址添加电台，或导入电台播放列表。
+stations-not-loaded = 无法加载电台。
 history-clear = 清空历史记录
 history-clear-title = 清空收听历史
 history-clear-confirm = 此设备上的所有播放记录将被移除。此操作无法撤销。
@@ -187,6 +191,7 @@ kind-song = 歌曲
 kind-artist = 歌手
 kind-album = 专辑
 kind-playlist = 播放列表
+kind-station = 电台
 
 # song languages
 language-ar = 阿拉伯语
@@ -215,6 +220,11 @@ count-tracks =
     { $count ->
         [one] { $count } 首歌曲
        *[other] { $count } 首歌曲
+    }
+count-stations =
+    { $count ->
+        [one] { $count } 个电台
+       *[other] { $count } 个电台
     }
 
 # dates

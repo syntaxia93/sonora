@@ -207,6 +207,16 @@ toast-scan-issues = { $count ->
 }
 toast-folder-removed = 已移除 { $name }
 toast-folder-missing = { $name } 已不在磁盘上
+toast-station-not-saved = 无法保存电台
+toast-station-not-removed = 无法移除电台
+toast-stations-imported = { $count ->
+    [one] 已导入 { $count } 个电台
+   *[other] 已导入 { $count } 个电台
+}
+toast-stations-none-found = 此文件中没有电台
+toast-stations-not-imported = 无法导入电台
+toast-stations-exported = 已导出电台
+toast-stations-not-exported = 无法导出电台
 toast-history-removed = { $count ->
         [one] 已从历史记录中移除
        *[other] 已从历史记录中移除 { $count } 首歌曲

@@ -25,6 +25,8 @@ player-mute = 静音
 player-unmute = 取消静音
 player-previous = 上一首
 player-next = 下一首
+player-previous-station = 上一个电台
+player-next-station = 下一个电台
 player-fullscreen = 全屏
 player-fullscreen-leave = 退出全屏
 player-time-left = -{ $time }
@@ -83,6 +85,7 @@ fullscreen-panels = 正在播放视图
 
 # play button
 play-pause = 暂停
+play-stop = 停止
 play-resume = 继续播放
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM

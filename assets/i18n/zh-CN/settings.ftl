@@ -607,6 +607,9 @@ settings-log-detail = Sonora 运行时写下的内容。请将其附在错误报
 settings-log-open = 打开日志
 
 settings-music-folders = 音乐文件夹
+settings-radio-stations = 网络电台
+settings-radio-stations-detail = 输入直播流地址即可收听网络电台。添加第一个电台后，侧栏会显示“电台”
+settings-radio-stations-none = 暂无电台
 settings-looking = 正在查找…
 settings-downloading = 正在下载…
 settings-installing = 正在安装…

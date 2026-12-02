@@ -116,6 +116,32 @@ playlist-again-title = 再次添加？
 playlist-again-confirm = 这首歌曲已在“{ $name }”中。要再添加一份吗？
 playlist-again-add = 再次添加
 
+# station editor
+station-create = 新建电台
+station-create-title = 新建电台
+station-edit-title = 编辑电台
+station-delete-title = 移除电台
+station-name = 名称
+station-name-placeholder = 电台名称
+station-name-missing = 请输入电台名称
+station-address = 直播流地址
+station-address-placeholder = https://example.com/stream.mp3
+station-address-wrong = 请输入以 http:// 或 https:// 开头的地址
+station-homepage = 网站
+station-homepage-placeholder = 选填
+station-cover = 台标
+station-cover-placeholder = 图片地址，选填
+station-cover-choose = 选择图片
+station-play = 播放
+station-website = 打开网站
+station-copy-address = 复制直播流地址
+station-edit = 编辑
+station-remove = 移除
+stations-import = 导入电台
+stations-export = 导出电台
+menu-import-stations = 导入电台…
+menu-export-stations = 导出电台…
+
 # confirm
 
 # cover viewer
