@@ -23,7 +23,10 @@ const QUALITIES: [u8; 6] = [90, 82, 74, 66, 58, 50];
 pub fn is_stand_in(response: &reqwest::Response) -> bool {
     let path = response.url().path();
     let headers = response.headers();
-    if !path.strip_suffix(".view").unwrap_or(path).ends_with("/rest/getCoverArt")
+    if !path
+        .strip_suffix(".view")
+        .unwrap_or(path)
+        .ends_with("/rest/getCoverArt")
         || headers.contains_key(ETAG)
         || headers.contains_key(LAST_MODIFIED)
     {

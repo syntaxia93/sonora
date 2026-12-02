@@ -530,17 +530,20 @@ impl Render for Workspace {
                     // The right sidebar comes after the sheet, so a blur on the page would find
                     // nothing painted beside its right edge yet and let the desktop through
                     // there. Its fill is laid first instead.
-                    .when(theme.transparent && !immersive && right > Pixels::ZERO, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right_0()
-                                .w(right)
-                                .bg(theme.sidebar),
-                        )
-                    })
+                    .when(
+                        theme.transparent && !immersive && right > Pixels::ZERO,
+                        |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .right_0()
+                                    .w(right)
+                                    .bg(theme.sidebar),
+                            )
+                        },
+                    )
                     .when(!overlay, |this| this.child(sidebar))
                     .child(
                         div()

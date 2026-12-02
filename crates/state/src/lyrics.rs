@@ -557,8 +557,7 @@ impl Lyrics {
         let key = self.key(&id, &track, cx);
         let remembered = self.recall(&id);
         let skipping = self.dropped.as_deref() == Some(id.as_str());
-        let stored =
-            (remembered.is_none() && !skipping).then(|| self.stored(&id, &track, cx));
+        let stored = (remembered.is_none() && !skipping).then(|| self.stored(&id, &track, cx));
         let query = self.query(&track, &id, cx);
         let io = self.io.clone();
         cx.spawn(async move |this, cx| {

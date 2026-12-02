@@ -12,7 +12,8 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::{
-    Capabilities, Catalog, MusicApi as _, MusicProvider, ProviderSession, Shape, SignIn, credentials,
+    Capabilities, Catalog, MusicApi as _, MusicProvider, ProviderSession, Shape, SignIn,
+    credentials,
 };
 
 use crate::playback::Factory;

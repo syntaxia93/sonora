@@ -948,7 +948,9 @@ fn ask_again(cx: &mut App, everything: bool) {
         if everything {
             asked.extend(std::mem::take(&mut cache.pending).into_keys());
             cache.tints.clear();
-            cache.retired.extend(cache.soft.drain().map(|(_, image)| image));
+            cache
+                .retired
+                .extend(cache.soft.drain().map(|(_, image)| image));
         } else if asked.is_empty() {
             return;
         }
