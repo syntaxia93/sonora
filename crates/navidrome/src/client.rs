@@ -4,21 +4,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use engine::Loudness;
+use music::smart::{NAVIDROME_SMART, navidrome_version};
+use music::{
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, CoverSize, Genre, GenreDetail,
+    GenreItem, GenreSection, HomeFeed, Lyrics, MediaKind, MusicApi, Page, Pages, Playlist,
+    PlaylistDetail, Report, SUGGESTIONS, SavedArtist, SmartPlaylist, SmartPlaylistUpdate,
+    SmartRules, Track, UserProfile, distinct_covers, escape,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::task::JoinSet;
 
-use crate::engine::Loudness;
-use crate::escape;
-use crate::navidrome::auth;
-use crate::navidrome::wire;
-use crate::smart::{NAVIDROME_SMART, navidrome_version};
-use crate::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, CoverSize, Genre, GenreDetail,
-    GenreItem, GenreSection, HomeFeed, Lyrics, MediaKind, MusicApi, Page, Pages, Playlist,
-    PlaylistDetail, Report, SUGGESTIONS, SavedArtist, SmartPlaylist, SmartPlaylistUpdate,
-    SmartRules, Track, UserProfile, distinct_covers,
-};
+use crate::{auth, wire};
 
 /// How many artists a page asks for pictures of at once.
 const PORTRAIT_LIMIT: usize = 24;
@@ -113,11 +111,14 @@ impl NavidromeClient {
             .json(&asked)
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("cannot reach the navidrome server")?
             .error_for_status()
+            .map_err(reqwest::Error::without_url)
             .context("navidrome refused the sign-in")?
             .text()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("cannot read the navidrome answer")?;
         let mut session: auth::Session = serde_json::from_str(&answer)
             .context("the navidrome sign-in answered with no session")?;
@@ -286,6 +287,7 @@ impl NavidromeClient {
         if answer.status() != reqwest::StatusCode::UNAUTHORIZED {
             return answer
                 .error_for_status()
+                .map_err(reqwest::Error::without_url)
                 .with_context(|| format!("the navidrome server refused {path}"));
         }
         log::info!("navidrome: the session expired, signing in again");
@@ -293,6 +295,7 @@ impl NavidromeClient {
         self.send(method, path, body)
             .await?
             .error_for_status()
+            .map_err(reqwest::Error::without_url)
             .with_context(|| format!("the navidrome server refused {path}"))
     }
 
@@ -339,6 +342,7 @@ impl NavidromeClient {
         let answer = asked
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("cannot reach the navidrome server")?;
         // every answer hands the session back stretched by another two days
         if let Some(token) = answer.headers().get(AUTHORIZATION)
@@ -453,6 +457,16 @@ impl NavidromeClient {
             .with_context(|| format!("cannot load the song {track_id}"))
     }
 
+    /// The album header without fetching any tracks, for a song page that already has its song.
+    async fn album_header(&self, album_id: &str) -> Result<Album> {
+        let path = format!("/api/album/{}", escape::component(album_id));
+        let source = self
+            .item::<wire::Album>(&path)
+            .await
+            .with_context(|| format!("cannot load the album {album_id}"))?;
+        Ok(self.album_of(source))
+    }
+
     /// The artist itself: the name the page shows, the biography and the picture.
     async fn artist_detail(&self, artist_id: &str) -> Result<wire::Artist> {
         let path = format!("/api/artist/{}", escape::component(artist_id));
@@ -549,7 +563,7 @@ impl NavidromeClient {
                     .unwrap_or("the navidrome server refused the request");
                 Err(opensubsonic::SubsonicApiError {
                     code,
-                    message: crate::redact(message).into_owned(),
+                    message: music::redact(message).into_owned(),
                     help_url: None,
                 }
                 .into())
@@ -668,7 +682,7 @@ impl MusicApi for NavidromeClient {
         let query = format!("/api/song?artist_id={artist}&_sort=playCount&_order=DESC");
         let pages = self.paged(LIBRARY_PAGE, &query, Self::song);
         let tracks = every(pages).await?;
-        Ok(crate::artist_songs(tracks, artist_id))
+        Ok(music::artist_songs(tracks, artist_id))
     }
 
     async fn artist_profile(&self, artist_id: &str) -> Result<ArtistProfile> {
@@ -736,16 +750,6 @@ impl MusicApi for NavidromeClient {
 
     async fn track(&self, track_id: &str) -> Result<Track> {
         Ok(self.song(self.song_source(track_id).await?))
-    }
-
-    async fn track_playcount(&self, track_id: &str) -> Result<Option<u64>> {
-        let Ok(song) = self.song_source(track_id).await else {
-            return Ok(None);
-        };
-        match song.play_count {
-            0 => Ok(None),
-            count => Ok(Some(count)),
-        }
     }
 
     /// Tells the server where a track is, through the `reportPlayback` call navidrome's own ui
@@ -976,14 +980,14 @@ impl MusicApi for NavidromeClient {
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
-        let path = format!("/api/album/{}", escape::component(album_id));
-        let source = self
-            .item::<wire::Album>(&path)
-            .await
-            .with_context(|| format!("cannot load the album {album_id}"))?;
-        let album = self.album_of(source);
-        let tracks = self.album_tracks(album_id).await?;
+        let (album, mut tracks) =
+            tokio::try_join!(self.album_header(album_id), self.album_tracks(album_id))?;
+        album.date_tracks(&mut tracks);
         Ok(AlbumDetail { album, tracks })
+    }
+
+    async fn song_album(&self, album_id: &str) -> Result<Option<Album>> {
+        self.album_header(album_id).await.map(Some)
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {

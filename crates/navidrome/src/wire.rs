@@ -1,10 +1,8 @@
 use std::time::Duration;
 
+use lyrics::{lrc, plain};
+use music::{ReleaseDate, ReleaseType};
 use serde::Deserialize;
-
-use crate::lyrics::lrc;
-use crate::models;
-use crate::models::ReleaseType;
 
 /// A song, as `/api/song` hands it over. Every field the server leaves out comes back empty,
 /// which is how it reports a count of none or a tag the file never carried.
@@ -22,6 +20,9 @@ pub struct Song {
     pub track_number: u32,
     pub disc_number: u32,
     pub duration: f64,
+    pub date: String,
+    pub year: i32,
+    pub bpm: Option<f32>,
     pub play_count: u64,
     pub created_at: String,
     /// When this account liked the song, separate from when the file entered the catalog.
@@ -134,17 +135,20 @@ pub struct Participants {
 #[serde(default)]
 pub struct Tags {
     pub genre: Vec<String>,
+    pub grouping: Vec<String>,
+    pub mood: Vec<String>,
+    pub isrc: Vec<String>,
     pub language: Vec<String>,
     pub releasetype: Vec<String>,
 }
 
-pub fn track(source: Song, cover: Option<String>) -> models::Track {
+pub fn track(source: Song, cover: Option<String>) -> music::Track {
     let (artists, artist_refs) = artists_of(
         &source.participants,
         false,
         (&source.artist, &source.artist_id),
     );
-    let tags = genres(&source);
+    let genres = genres(&source);
     // Album credits stay empty when the server supplies none, rather than using the song's.
     let album_artist = match source.album_artist.trim().is_empty() {
         true => source
@@ -156,7 +160,7 @@ pub fn track(source: Song, cover: Option<String>) -> models::Track {
             .join(", "),
         false => source.album_artist,
     };
-    models::Track {
+    music::Track {
         id: Some(source.id),
         name: source.title,
         // a file the server cannot find is not one it can hand over
@@ -169,22 +173,26 @@ pub fn track(source: Song, cover: Option<String>) -> models::Track {
         cover,
         duration: length(source.duration),
         added_at: moment(Some(&source.created_at)),
-        added_by: None,
+        release_date: ReleaseDate::parse(&source.date)
+            .or_else(|| ReleaseDate::from_parts(source.year, 0, 0)),
         playcount: match source.play_count {
             0 => None,
             count => Some(count),
         },
-        popularity: 0,
         explicit: source.explicit_status == "e",
         track_number: source.track_number,
         disc_number: source.disc_number.max(1),
-        tags,
+        isrc: source.tags.isrc.into_iter().find(|id| !id.is_empty()),
+        genres,
+        tags: source.tags.grouping,
+        moods: source.tags.mood,
+        bpm: source.bpm.filter(|bpm| *bpm > 0.0),
         languages: source.tags.language,
-        credits: Vec::new(),
+        ..music::Track::default()
     }
 }
 
-pub fn album(source: Album, cover: Option<String>, cover_large: Option<String>) -> models::Album {
+pub fn album(source: Album, cover: Option<String>, cover_large: Option<String>) -> music::Album {
     let (artists, artist_refs) = artists_of(
         &source.participants,
         true,
@@ -198,14 +206,9 @@ pub fn album(source: Album, cover: Option<String>, cover_large: Option<String>) 
     };
     let kind = release_type(&source);
     let added_at = moment(Some(&source.created_at));
-    let release_date = match source.date.is_empty() {
-        true => match year {
-            0 => String::new(),
-            _ => year.to_string(),
-        },
-        false => source.date,
-    };
-    models::Album {
+    let release_date =
+        ReleaseDate::parse(&source.date).or_else(|| ReleaseDate::from_parts(year, 0, 0));
+    music::Album {
         id: source.id,
         name: source.name,
         artists,
@@ -223,8 +226,8 @@ pub fn album(source: Album, cover: Option<String>, cover_large: Option<String>) 
     }
 }
 
-pub fn saved_artist(source: &Artist, cover: Option<String>) -> models::SavedArtist {
-    models::SavedArtist {
+pub fn saved_artist(source: &Artist, cover: Option<String>) -> music::SavedArtist {
+    music::SavedArtist {
         id: source.id.clone(),
         name: source.name.clone(),
         cover,
@@ -232,16 +235,16 @@ pub fn saved_artist(source: &Artist, cover: Option<String>) -> models::SavedArti
     }
 }
 
-pub fn genre(source: Genre) -> models::Genre {
-    models::Genre {
+pub fn genre(source: Genre) -> music::Genre {
+    music::Genre {
         id: source.id,
         name: source.name,
         cover: None,
     }
 }
 
-pub fn playlist(source: &Playlist, cover: Option<String>, username: &str) -> models::Playlist {
-    models::Playlist {
+pub fn playlist(source: &Playlist, cover: Option<String>, username: &str) -> music::Playlist {
+    music::Playlist {
         id: source.id.clone(),
         name: source.name.clone(),
         owner: source.owner_name.clone(),
@@ -254,14 +257,15 @@ pub fn playlist(source: &Playlist, cover: Option<String>, username: &str) -> mod
         track_count: source.song_count,
         modified_at: moment(source.updated_at.as_deref()),
         read_only: source.rules.is_some(),
+        revision: None,
     }
 }
 
 /// The account, from what sign-in answered rather than from a route of its own: the native api
 /// has none that a plain listener may read.
-pub fn profile(id: &str, name: &str) -> models::UserProfile {
+pub fn profile(id: &str, name: &str) -> music::UserProfile {
     let name = name.trim();
-    models::UserProfile {
+    music::UserProfile {
         id: id.to_owned(),
         display_name: match name.is_empty() {
             true => id.to_owned(),
@@ -275,7 +279,7 @@ pub fn profile(id: &str, name: &str) -> models::UserProfile {
 /// navidrome keeps for the file, whose lines still hold the text as it was written, the
 /// per-character marks of an LRC included. It goes back out as LRC and takes the same path a
 /// local file's own lyrics take, so a stamped sheet arrives timed and worded as it was.
-pub fn lyrics(held: &str) -> Option<models::Lyrics> {
+pub fn lyrics(held: &str) -> Option<music::Lyrics> {
     let held = held.trim();
     if held.is_empty() || held == "[]" {
         return None;
@@ -289,12 +293,12 @@ pub fn lyrics(held: &str) -> Option<models::Lyrics> {
         .iter()
         .find(|sheet| sheet.is_main() && !sheet.line.is_empty())?;
     if !sheet.synced {
-        return Some(models::Lyrics::plain(sheet.plain()));
+        return Some(plain(sheet.plain()));
     }
     if let Some(lyrics) = read(&sheet.lrc()) {
         return Some(lyrics);
     }
-    Some(models::Lyrics::plain(sheet.plain()))
+    Some(plain(sheet.plain()))
 }
 
 /// One sheet of lyrics, as navidrome keeps it inside a song's `lyrics` field.
@@ -349,14 +353,14 @@ struct Line {
 
 /// The lyrics the given text holds, timed when they carry a mark and plain together when they
 /// do not.
-fn read(text: &str) -> Option<models::Lyrics> {
+fn read(text: &str) -> Option<music::Lyrics> {
     let lines = lrc::parse(text);
     match lines.is_empty() {
         true => match text.trim().is_empty() {
             true => None,
-            false => Some(models::Lyrics::plain(text.trim())),
+            false => Some(plain(text.trim())),
         },
-        false => Some(models::Lyrics::Synced {
+        false => Some(music::Lyrics::Synced {
             lines: lines.into(),
         }),
     }
@@ -380,7 +384,7 @@ fn artists_of(
     participants: &Participants,
     release: bool,
     plain: (&str, &str),
-) -> (String, Vec<models::ArtistRef>) {
+) -> (String, Vec<music::ArtistRef>) {
     let (name, id) = plain;
     let (mine, other) = match release {
         true => (&participants.albumartist, &participants.artist),
@@ -394,7 +398,7 @@ fn artists_of(
         let id = unless_empty(id.to_owned());
         let refs = match (name.is_empty(), id) {
             (true, _) => Vec::new(),
-            (false, id) => vec![models::ArtistRef {
+            (false, id) => vec![music::ArtistRef {
                 name: name.to_owned(),
                 id,
                 channel: false,
@@ -409,7 +413,7 @@ fn artists_of(
         .join(", ");
     let refs = listed
         .iter()
-        .map(|artist| models::ArtistRef {
+        .map(|artist| music::ArtistRef {
             name: artist.name.clone(),
             id: unless_empty(artist.id.clone()),
             channel: false,
@@ -529,7 +533,7 @@ mod tests {
         assert_eq!(track.track_number, 6);
         // the server reports a missing disc as 0, and the app counts discs from one
         assert_eq!(track.disc_number, 1);
-        assert_eq!(track.tags, vec!["流行·深情"]);
+        assert_eq!(track.genres, vec!["流行·深情"]);
         assert_eq!(track.languages, vec!["中文"]);
         assert_eq!(track.added_at, Some(1_781_533_651));
     }
@@ -551,7 +555,7 @@ mod tests {
         assert_eq!(track.playcount, None);
         assert!(!track.explicit);
         assert_eq!(track.artist_refs[0].name, "Someone");
-        assert_eq!(track.tags, vec!["Rock"]);
+        assert_eq!(track.genres, vec!["Rock"]);
         assert_eq!(track.duration, Duration::ZERO);
         assert_eq!(track.added_at, None);
     }
@@ -593,7 +597,7 @@ mod tests {
             Some("0FGrH6nTS3aSUiSX72yA9e")
         );
         assert_eq!(album.year, 2026);
-        assert_eq!(album.release_date, "2026-09-29");
+        assert_eq!(album.release_date, ReleaseDate::parse("2026-09-29"));
         assert_eq!(album.track_count, 20);
         // the release type of an EP outranks the album tag beside it
         assert_eq!(album.release_type, ReleaseType::Ep);
@@ -662,7 +666,7 @@ mod tests {
     fn the_lyrics_of_a_song_come_back_timed_and_worded() {
         let lyrics = lyrics(&held()).expect("a sheet the server holds");
 
-        let models::Lyrics::Synced { lines } = lyrics else {
+        let music::Lyrics::Synced { lines } = lyrics else {
             panic!("a synced sheet stays synced");
         };
         assert_eq!(lines.len(), 2);
@@ -682,7 +686,7 @@ mod tests {
             lyrics("[{\"line\":[{\"value\":\"first line\"},{\"value\":\"second line\"}]}]")
                 .expect("a sheet the server holds");
 
-        assert_eq!(lyrics, models::Lyrics::plain("first line\nsecond line"));
+        assert_eq!(lyrics, plain("first line\nsecond line"));
     }
 
     #[test]
@@ -697,7 +701,7 @@ mod tests {
     fn raw_lrc_text_is_read_as_it_is() {
         let lyrics = lyrics("[00:10.00] first\n[00:14.50] second\n").expect("a sheet");
 
-        let models::Lyrics::Synced { lines } = lyrics else {
+        let music::Lyrics::Synced { lines } = lyrics else {
             panic!("a stamped sheet is synced");
         };
         assert_eq!(lines.len(), 2);

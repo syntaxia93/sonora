@@ -1,4 +1,4 @@
-//! Playback for a navidrome server: what [`crate::engine`] needs that navidrome's own routes
+//! Playback for a navidrome server: what [`engine`] needs that navidrome's own routes
 //! provide.
 //!
 //! Almost nothing, as it turns out. The server hands over an ordinary audio file, so the stream
@@ -13,14 +13,15 @@ use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
+use engine::{Fetch, Loudness};
+use music::{PlaybackConfig, PlaybackEvents, PlaybackFactory, Player};
+use sound::aac::Aac;
+use sound::decode::{Decoded, Media};
+use sound::mp4::{Input, Prepared, Remote};
+use sound::ranged;
+use sound::stream::{Plain, Stream};
 
-use crate::aac::Aac;
-use crate::engine::{self, Fetch, Loudness};
-use crate::mp4::{Input, Prepared, Remote};
-use crate::navidrome::client::{Details, NavidromeClient};
-use crate::ranged;
-use crate::stream::{Plain, Stream};
-use crate::{PlaybackConfig, PlaybackEvents, PlaybackFactory, Player};
+use crate::client::{Details, NavidromeClient};
 
 /// A track downloading, and what the server says about its length and loudness.
 #[derive(Clone)]
@@ -63,7 +64,6 @@ struct Navidrome {
 #[async_trait]
 impl Fetch for Navidrome {
     type Loaded = Loaded;
-    type Source = rodio::Decoder<Input>;
 
     fn name(&self) -> &'static str {
         "navidrome"
@@ -112,11 +112,11 @@ impl Fetch for Navidrome {
     }
 
     /// Opens a track whose metadata was prepared on the cancellable load task.
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Self::Source> {
+    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
         let total = loaded.stream.total();
         let mut builder = rodio::Decoder::builder()
             .with_symphonia_decoder::<Aac>()
-            .with_data(loaded.prepared.reader(&loaded.stream));
+            .with_data(Media::new(loaded.prepared.reader(&loaded.stream)));
         if let Some(total) = total {
             builder = builder.with_byte_len(total);
         }
@@ -138,24 +138,21 @@ impl Fetch for Navidrome {
                 at.as_secs()
             );
         }
-        Some(decoder)
+        Some(Decoded::new(decoder))
     }
 
     /// Starts a ranged download near `at` when the main download is still far away. A format
     /// or server that cannot do that keeps the ordinary progressive decoder.
-    fn open_near(
-        &self,
-        id: &str,
-        loaded: &Loaded,
-        at: Duration,
-    ) -> Option<(Self::Source, Duration)> {
+    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
         let file = loaded.file.as_ref().zip(loaded.details.duration);
         let entered = file.and_then(|(file, length)| {
             file.enter(&loaded.stream, length, at, |reader| {
                 ranged::forward("navidrome", id, Input::spliced(reader))
             })
         });
-        entered.or_else(|| self.open(id, loaded, at).map(|source| (source, at)))
+        entered
+            .map(|(decoder, start)| (Decoded::new(decoder), start))
+            .or_else(|| self.open(id, loaded, at).map(|source| (source, at)))
     }
 
     /// A progressive file opens without seeking, so later seeks reopen it with its current length.
