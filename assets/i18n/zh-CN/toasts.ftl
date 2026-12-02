@@ -18,6 +18,9 @@ toast-track-removed-unnamed = 已从播放列表中移除
 toast-playlist-failed = 该更改无法保存
 toast-playlist-busy = 另一个更改仍在进行中
 toast-playlist-signed-out = 登录以更改播放列表
+toast-playlist-load-before-removing = 请先加载完整的播放列表，再移除歌曲
+toast-guest-refused = 登录你的 { $name } 账户后才能执行此操作
+toast-playlist-folder-unscanned = { $name } 不在你的音乐文件夹中
 toast-playlist-imported = 已导入 { $name }
 toast-playlist-imported-partly = 已导入 { $name }，跳过 { $count ->
         [one] 一首
@@ -40,6 +43,7 @@ toast-next-artist = 接下来播放歌手
 toast-last-artist = 最后播放该歌手
 toast-queue-failed = 无法添加到播放队列
 toast-queue-local-elsewhere = 本地文件无法加入其他设备的队列
+toast-transfer-failed = 无法在该设备上播放
 toast-queued-tracks = { $count ->
    *[other] 已将 { $count } 首歌曲加入播放队列
 }
@@ -63,7 +67,7 @@ toast-open-all-failed = { $count ->
    *[other] { $count } 个文件无法打开
 }
 toast-open-some-failed = 部分文件无法打开
-toast-keys-error = 播放快捷键出错
+toast-keys-error = 播放密钥出错
 toast-keys-refused = Spotify 未授予此账户播放密钥
 toast-why = 为什么？
 toast-soloist-refused = Soloist 无法继续登录
@@ -180,6 +184,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = 请修复 settings.json 第 { $name } 行后再保存更改
 toast-tray-unavailable = 没有可放置图标的系统托盘
 toast-link-copied = 链接已复制
+toast-lyrics-copied = 歌词已复制
 toast-link-sign-in = 登录 { $name } 后即可打开此链接
 toast-keybind-taken = 「{ $name }」不再使用此快捷键
 toast-link-unreadable = 这个链接指向的内容 Sonora 无法打开
@@ -197,8 +202,21 @@ toast-library-scanned = { $count ->
        *[other] 音乐库扫描完成，找到 { $count } 首歌曲
 }
 toast-scan-failed = 无法扫描你的音乐文件夹
+toast-scan-issues = { $count ->
+   *[other] { $count } 个音乐文件或文件夹无法读取
+}
 toast-folder-removed = 已移除 { $name }
 toast-folder-missing = { $name } 已不在磁盘上
+toast-station-not-saved = 无法保存电台
+toast-station-not-removed = 无法移除电台
+toast-stations-imported = { $count ->
+    [one] 已导入 { $count } 个电台
+   *[other] 已导入 { $count } 个电台
+}
+toast-stations-none-found = 此文件中没有电台
+toast-stations-not-imported = 无法导入电台
+toast-stations-exported = 已导出电台
+toast-stations-not-exported = 无法导出电台
 toast-history-removed = { $count ->
         [one] 已从历史记录中移除
        *[other] 已从历史记录中移除 { $count } 首歌曲

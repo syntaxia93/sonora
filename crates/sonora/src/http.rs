@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 use std::fs::{self, FileTimes, OpenOptions};
 use std::future::Future;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -45,8 +44,6 @@ const RECHECK_TIMEOUT: Duration = Duration::from_secs(4);
 /// requests a second look at a cover would make, so it is emptied whole rather than trimmed.
 const CHECKED_ITEMS: usize = 4096;
 
-static TEMP_FILE: AtomicU64 = AtomicU64::new(0);
-
 type Sent = Pin<Box<dyn Future<Output = Result<Response<AsyncBody>>> + Send>>;
 
 pub struct Client {
@@ -72,7 +69,7 @@ impl Client {
             handle.spawn_blocking(move || with_cache(&cache, |cache| cache.sweep()));
         }
         Self {
-            inner: reqwest::Client::builder()
+            inner: music::tls::preconfigure(reqwest::Client::builder())
                 .user_agent(USER_AGENT)
                 .connect_timeout(CONNECT_TIMEOUT)
                 .read_timeout(READ_TIMEOUT)
@@ -157,7 +154,7 @@ impl HttpClient for Client {
                         let Some(held) = held.take() else {
                             return Err(error.into());
                         };
-                        log::debug!("artwork: {uri} was not rechecked ({error}); keeping it");
+                        log::debug!("artwork: cannot recheck the cached cover: {error}");
                         let bytes = held.bytes;
                         return Ok::<_, anyhow::Error>((reqwest::StatusCode::OK, bytes.into()));
                     }
@@ -185,8 +182,8 @@ impl HttpClient for Client {
                 // and drawing it puts a blue disc on a tile whose art is on its way. Answering as
                 // not found leaves the tile to ask again — which is what sets the server going —
                 // rather than pinning the stand-in to the cover for the rest of the run.
-                if cacheable && is_image && is_stand_in(incoming.headers()) {
-                    log::debug!("artwork: {uri} answered with a stand-in; leaving it for later");
+                if cacheable && is_image && music::cover::is_stand_in(&incoming) {
+                    log::debug!("artwork: the server returned a temporary cover");
                     // The stand-in is left unread: it is not the art, and reading it to throw it
                     // away would be a download nobody asked for.
                     let gone = reqwest::StatusCode::NOT_FOUND;
@@ -200,7 +197,7 @@ impl HttpClient for Client {
                         let Some(held) = held.take() else {
                             return Err(error.into());
                         };
-                        log::debug!("artwork: {uri} could not be read ({error}); keeping it");
+                        log::debug!("artwork: cannot read the replacement cover: {error}");
                         let bytes = held.bytes;
                         return Ok::<_, anyhow::Error>((reqwest::StatusCode::OK, bytes.into()));
                     }
@@ -226,7 +223,7 @@ impl HttpClient for Client {
                 if !status.is_success()
                     && let Some(held) = held.take()
                 {
-                    log::debug!("artwork: {uri} answered {status}; keeping what is stored");
+                    log::debug!("artwork: keeping the cached cover after HTTP {status}");
                     let bytes = held.bytes;
                     return Ok::<_, anyhow::Error>((reqwest::StatusCode::OK, bytes.into()));
                 }
@@ -462,20 +459,13 @@ impl DiskCache {
 
         let path = self.path(url);
         let previous = fs::metadata(&path).map_or(0, |metadata| metadata.len());
-        let key = key(url);
-        let temporary = self.root.join(format!(
-            ".{key}.tmp-{}-{}",
-            std::process::id(),
-            TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let written = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, &entry))
-            .and_then(|()| fs::rename(&temporary, &path));
+        let written = (|| {
+            let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
+            file.write_all(&entry)?;
+            file.persist(&path)?;
+            std::io::Result::Ok(())
+        })();
         if let Err(error) = written {
-            fs::remove_file(&temporary).ok();
             log::debug!("artwork: cannot write a disk cache entry: {error}");
             return;
         }
@@ -575,28 +565,6 @@ fn asks_to_recheck(headers: &reqwest::header::HeaderMap) -> bool {
         })
 }
 
-/// Whether an answer is the server's own stand-in for art it has not resolved, rather than art.
-///
-/// Navidrome's note on its placeholders is that they are "transient stand-ins for unresolved art:
-/// never cached, no validators", and a picture drawn from one is a blue disc on a tile whose art
-/// is on its way. Both halves of that are asked for here, so art that is merely uncacheable or
-/// merely unvalidated is still drawn.
-fn is_stand_in(headers: &reqwest::header::HeaderMap) -> bool {
-    if headers.contains_key(ETAG) || headers.contains_key(LAST_MODIFIED) {
-        return false;
-    }
-    let Some(control) = headers.get(CACHE_CONTROL) else {
-        return false;
-    };
-    let Ok(value) = control.to_str() else {
-        return false;
-    };
-    value
-        .split(',')
-        .map(str::trim)
-        .any(|value| value.eq_ignore_ascii_case("no-store"))
-}
-
 fn read(body: AsyncBody) -> Result<Option<Vec<u8>>> {
     match body.0 {
         Inner::Empty => Ok(None),
@@ -613,30 +581,11 @@ fn read(body: AsyncBody) -> Result<Option<Vec<u8>>> {
 mod tests {
     use super::*;
 
-    struct Temporary(PathBuf);
-
-    impl Temporary {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "sonora-image-cache-test-{}-{}",
-                std::process::id(),
-                TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for Temporary {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).ok();
-        }
-    }
-
     #[test]
     fn reads_a_cached_image_and_refreshes_its_age() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         cache.put("https://example.com/cover", b"image", &Stored::default());
 
         let path = cache.path("https://example.com/cover");
@@ -659,8 +608,9 @@ mod tests {
 
     #[test]
     fn removes_expired_images() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         cache.put("expired", b"old", &Stored::default());
         let expired = cache.path("expired");
         OpenOptions::new()
@@ -676,8 +626,9 @@ mod tests {
 
     #[test]
     fn evicts_the_least_recently_used_image_at_the_size_limit() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 200, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 200, Duration::from_secs(60)).unwrap();
         let old_image = [b'x'; 130];
         let new_image = [b'y'; 130];
         cache.put("old", &old_image, &Stored::default());
@@ -700,8 +651,9 @@ mod tests {
 
     #[test]
     fn keeps_the_validators_a_server_gave_an_image() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         let stored = Stored {
             etag: Some("\"6814b7f7f2d28017\"".to_owned()),
             modified: Some("Thu, 08 Oct 2026 07:28:14 GMT".to_owned()),
@@ -725,8 +677,9 @@ mod tests {
 
     #[test]
     fn reads_an_entry_written_before_the_header() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         let path = cache.path("https://example.com/cover");
         fs::write(&path, b"image").unwrap();
 
@@ -741,8 +694,9 @@ mod tests {
 
     #[test]
     fn a_server_that_asks_for_a_recheck_is_asked_once_the_window_passes() {
-        let root = Temporary::new();
-        let cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         let url = "https://example.com/cover";
         let old = SystemTime::now() - Duration::from_secs(2 * RECHECK_AFTER.as_secs());
 
@@ -762,8 +716,9 @@ mod tests {
 
     #[test]
     fn a_cover_checked_this_run_is_not_checked_again() {
-        let root = Temporary::new();
-        let mut cache = DiskCache::new(root.0.clone(), 4096, Duration::from_secs(60)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache =
+            DiskCache::new(root.path().to_path_buf(), 4096, Duration::from_secs(60)).unwrap();
         let url = "https://example.com/cover";
         let stored = Stored {
             revalidate: true,

@@ -48,6 +48,7 @@ unit-gb = { $value } GB
 unit-mb = { $value } MB
 unit-fps = { $value } FPS
 unit-px = { $value } px
+unit-bpm = { $value } BPM
 runtime-seconds = { $seconds }秒
 runtime-minutes = { $minutes }分{ $seconds }秒
 runtime-hours = { $hours }小时{ $minutes }分
@@ -60,10 +61,13 @@ nav-library = 你的音乐库
 sidebar-library = 音乐库
 nav-settings = 设置
 account-manage = 管理账户
+account-label-numbered = { $label }（{ $number }）
+account-service-server = { $service } · { $server }
 nav-songs = 歌曲
 nav-albums = 专辑
 nav-playlists = 播放列表
 nav-artists = 歌手
+nav-radio = 电台
 nav-local = 本地音乐
 nav-back = 返回
 nav-forward = 前进
@@ -96,12 +100,14 @@ library-local-unconfigured = 配置本地音乐库
 app-refresh = 刷新
 app-dev-badge = 开发版
 app-dev-build = 开发版本
+app-dev-build-branch = { $branch } 的开发版本
 downloads-active = 正在下载
 downloads-left = { $count ->
     [one] 还剩 { $count } 首
    *[other] 还剩 { $count } 首
     }
 downloads-eta = 约剩 { $minutes } 分钟
+downloads-paused = 服务已暂停下载，将在 { $seconds } 秒后继续
 downloads-cancel = 取消下载
 downloads-cancel-all = 取消全部下载
 app-sign-out = 退出登录
@@ -146,6 +152,9 @@ column-tracks = 歌曲总数
 filter-history = 筛选收听历史
 history-empty = 你播放的歌曲会显示在这里。
 history-not-loaded = 收听历史加载失败。
+filter-stations = 筛选电台
+stations-empty = 输入直播流地址添加电台，或导入电台播放列表。
+stations-not-loaded = 无法加载电台。
 history-clear = 清空历史记录
 history-clear-title = 清空收听历史
 history-clear-confirm = 此设备上的所有播放记录将被移除。此操作无法撤销。
@@ -182,6 +191,7 @@ kind-song = 歌曲
 kind-artist = 歌手
 kind-album = 专辑
 kind-playlist = 播放列表
+kind-station = 电台
 
 # song languages
 language-ar = 阿拉伯语
@@ -211,6 +221,11 @@ count-tracks =
         [one] { $count } 首歌曲
        *[other] { $count } 首歌曲
     }
+count-stations =
+    { $count ->
+        [one] { $count } 个电台
+       *[other] { $count } 个电台
+    }
 
 # dates
 date-just-now = 刚刚
@@ -219,6 +234,7 @@ date-minutes-ago = { $count } 分钟前
 date-today = 今天 { $time }
 date-yesterday = 昨天 { $time }
 date-time = { $date }，{ $time }
+date-month-year = { $year }年{ $month }
 date-full = { $year }年{ $month }{ $day }日
 month-1 = 1月
 month-2 = 2月

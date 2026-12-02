@@ -2,6 +2,8 @@ use crate::metrics::snapped;
 use crate::palette::{CoverPalette, of_image};
 use crate::skeleton::Skeleton;
 use crate::theme::{ActiveTheme as _, legible};
+use fast_image_resize::images::CroppedImage;
+use fast_image_resize::{FilterType, ResizeAlg, ResizeError, ResizeOptions, Resizer};
 use futures::AsyncReadExt as _;
 use futures::channel::oneshot;
 use gpui::prelude::*;
@@ -88,14 +90,32 @@ type ArtworkKey = (Resource, u32);
 thread_local! {
     /// Set while `prefetch` lays out rows that will not be drawn.
     static PREFETCHING: Cell<bool> = const { Cell::new(false) };
+    /// Set when a cover laid out by `prefetch` was not ready yet, so its caller lays it out
+    /// again on a later frame.
+    static PREFETCH_MISSED: Cell<bool> = const { Cell::new(false) };
+    /// Moves whenever a cover lands in the cache or is condemned, so a prefetch that found
+    /// every cover ready holds only until the cache changes.
+    static EPOCH: Cell<u64> = const { Cell::new(0) };
 }
 
 type Job = Box<dyn FnOnce() + Send>;
+type Settled = Box<dyn FnOnce(bool)>;
 
 #[derive(Clone, Hash)]
 struct ArtworkSource {
     resource: Resource,
     edge: u32,
+}
+
+type ArtworkResize = fn(&str, u32) -> Option<String>;
+
+struct ArtworkVariants(ArtworkResize);
+
+impl Global for ArtworkVariants {}
+
+/// Registers a CDN variant selector for artwork that has a known decode size.
+pub fn set_artwork_variants(resize: ArtworkResize, cx: &mut App) {
+    cx.set_global(ArtworkVariants(resize));
 }
 
 #[derive(Clone)]
@@ -129,6 +149,14 @@ fn fetch(
                         }
                         Err(error) => return Err(error.into()),
                     };
+                    // The asset logger prints errors. A private cover's URL and even the
+                    // server's error page can carry the account's credentials.
+                    let status = response.status();
+                    if !status.is_success() {
+                        return Err(ImageCacheError::Asset(
+                            format!("cover request returned HTTP {status}").into(),
+                        ));
+                    }
                     let mut body = Vec::new();
                     let read = response.body_mut().read_to_end(&mut body).await;
                     if let Err(error) = read {
@@ -138,16 +166,6 @@ fn fetch(
                         tries += 1;
                         executor.timer(RETRY_FAILED).await;
                         continue;
-                    }
-                    if !response.status().is_success() {
-                        let mut reason = String::from_utf8_lossy(&body).into_owned();
-                        let first_line = reason.lines().next().unwrap_or("").trim_end();
-                        reason.truncate(first_line.len());
-                        return Err(ImageCacheError::BadStatus {
-                            uri,
-                            status: response.status(),
-                            body: reason,
-                        });
                     }
                     return Ok(body);
                 }
@@ -181,7 +199,14 @@ impl Asset for ArtworkAssetLoader {
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let svg_renderer = cx.svg_renderer();
-        let bytes = fetch(source.resource, cx);
+        let resource = match &source.resource {
+            Resource::Uri(uri) if source.edge > 0 && source.edge & WIDE == 0 => cx
+                .try_global::<ArtworkVariants>()
+                .and_then(|variants| (variants.0)(uri.as_ref(), source.edge))
+                .map_or(source.resource, self::resource),
+            _ => source.resource,
+        };
+        let bytes = fetch(resource, cx);
 
         async move {
             let bytes = bytes.await?;
@@ -314,14 +339,25 @@ fn animated_frames<'a>(
 /// BGRA. The scaling happens in the decoder's own pixel format, so an RGB JPEG only grows
 /// a fourth channel at the size it is drawn. An image no bigger than `edge`, or any image
 /// when `edge` is zero, keeps its size. An edge flagged `WIDE` keeps the whole image and
-/// scales its width down to the rest of the edge.
+/// scales its width down to the rest of the edge. A cover shrunk by more than half takes the
+/// Hamming filter, which comes closest to averaging every source pixel under each one drawn.
 fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
     let (width, height) = (image.width(), image.height());
     if edge & WIDE != 0 {
         let wide = edge & !WIDE;
         let image = match width <= wide {
             true => image,
-            false => image.resize(wide, u32::MAX, imageops::FilterType::Triangle),
+            false => {
+                let tall = (f64::from(height) * f64::from(wide) / f64::from(width)).round();
+                let whole = [0, 0, width, height];
+                scaled(
+                    image,
+                    whole,
+                    wide,
+                    (tall as u32).max(1),
+                    FilterType::Bilinear,
+                )
+            }
         };
         let mut image = image.into_rgba8();
         bgra(&mut image);
@@ -331,19 +367,49 @@ fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
     let image = match edge == 0 || side <= edge {
         true => image,
         false => {
-            let square = match width == height {
-                true => image,
-                false => image.crop_imm((width - side) / 2, (height - side) / 2, side, side),
+            let square = [(width - side) / 2, (height - side) / 2, side, side];
+            let filter = match side > edge.saturating_mul(2) {
+                true => FilterType::Hamming,
+                false => FilterType::Bilinear,
             };
-            match side > edge.saturating_mul(2) {
-                true => square.thumbnail_exact(edge, edge),
-                false => square.resize_exact(edge, edge, imageops::FilterType::Triangle),
-            }
+            scaled(image, square, edge, edge, filter)
         }
     };
     let mut image = image.into_rgba8();
     bgra(&mut image);
     image
+}
+
+/// Scales the `crop` of `image`, given as left, top, width and height, to `width` by `height`
+/// in the image's own pixel format with the SIMD resizer. Alpha is filtered straight, as
+/// `imageops` does, so a translucent cover keeps the colours it had. The filter reads only pixels
+/// inside the crop, so the margins cut off a non-square cover never bleed into its edges.
+fn scaled(
+    image: DynamicImage,
+    crop: [u32; 4],
+    width: u32,
+    height: u32,
+    filter: FilterType,
+) -> DynamicImage {
+    let [left, top, across, down] = crop;
+    let options = ResizeOptions::new()
+        .resize_alg(ResizeAlg::Convolution(filter))
+        .use_alpha(false);
+    let mut target = DynamicImage::new(width, height, image.color());
+    let resized = CroppedImage::new(&image, left, top, across, down)
+        .map_err(ResizeError::from)
+        .and_then(|view| Resizer::new().resize(&view, &mut target, &options));
+    match resized {
+        Ok(()) => target,
+        Err(error) => {
+            log::warn!("artwork: cannot resize a cover: {error}");
+            image.crop_imm(left, top, across, down).resize_exact(
+                width,
+                height,
+                imageops::FilterType::Triangle,
+            )
+        }
+    }
 }
 
 fn bgra(image: &mut RgbaImage) {
@@ -363,7 +429,8 @@ struct ArtworkCache {
     /// Covers taken out of `items` and kept alive until the windows have redrawn once. See
     /// `condemn`.
     condemned: HashMap<ArtworkKey, Cached>,
-    condemned_soft: Vec<Arc<RenderImage>>,
+    /// Frames no longer available for reuse, released after the windows redraw.
+    retired: Vec<Arc<RenderImage>>,
     condemned_at: Option<Instant>,
     pending: HashMap<ArtworkKey, Instant>,
     soft: HashMap<(Resource, u32), Arc<RenderImage>>,
@@ -386,7 +453,7 @@ impl ArtworkCache {
             let cache = cx.new(|cx| Self {
                 items: HashMap::new(),
                 condemned: HashMap::new(),
-                condemned_soft: Vec::new(),
+                retired: Vec::new(),
                 condemned_at: None,
                 pending: HashMap::new(),
                 soft: HashMap::new(),
@@ -414,6 +481,7 @@ impl ArtworkCache {
         }
         let value = decoded.map(|decoded| decoded.image);
         let bytes = value.as_ref().map_or(0, |image| image_bytes(image));
+        advance_epoch();
         self.bytes = self.bytes.saturating_add(bytes);
         self.items.insert(
             resource,
@@ -454,6 +522,7 @@ impl ArtworkCache {
         let Some(cached) = self.items.remove(resource) else {
             return;
         };
+        advance_epoch();
         self.bytes = self.bytes.saturating_sub(cached.bytes);
         self.condemned.insert(resource.clone(), cached);
     }
@@ -503,7 +572,7 @@ impl ArtworkCache {
                 cx.drop_image(image, None);
             }
         }
-        for image in std::mem::take(&mut self.condemned_soft) {
+        for image in std::mem::take(&mut self.retired) {
             cx.drop_image(image, None);
         }
     }
@@ -532,7 +601,7 @@ impl ArtworkCache {
             return found.clone();
         }
         if self.soft.len() >= SOFT_ITEMS {
-            self.condemned_soft
+            self.retired
                 .extend(self.soft.drain().map(|(_, image)| image));
             self.condemned_at = Some(Instant::now());
             cx.refresh_windows();
@@ -872,50 +941,67 @@ fn ask_again(cx: &mut App, everything: bool) {
         let mut asked: Vec<ArtworkKey> = cache
             .items
             .iter()
-            .filter(|(_, cached)| cached.value.is_err())
+            .chain(&cache.condemned)
+            .filter(|(_, cached)| everything || cached.value.is_err())
             .map(|(key, _)| key.clone())
             .collect();
         if everything {
-            asked.extend(cache.items.keys().cloned());
-            asked.extend(cache.condemned.keys().cloned());
+            asked.extend(std::mem::take(&mut cache.pending).into_keys());
             cache.tints.clear();
-            for image in std::mem::take(&mut cache.soft).into_values() {
-                cx.drop_image(image, None);
-            }
-        }
-        if asked.is_empty() {
+            cache
+                .retired
+                .extend(cache.soft.drain().map(|(_, image)| image));
+        } else if asked.is_empty() {
             return;
         }
-        // A cover already drawn is dropped rather than condemned: condemning one leaves it to be
-        // taken back by the next ask, which is exactly the ask that has to go out.
-        for key in &asked {
-            if let Some(cached) = cache.items.remove(key) {
+        // A new request must not reclaim the old decode, but a cached view can still draw its
+        // atlas tile until the refresh. Keep those frames alive through the usual reprieve.
+        for key in asked {
+            if let Some(cached) = cache.items.remove(&key) {
                 cache.bytes = cache.bytes.saturating_sub(cached.bytes);
                 if let Ok(image) = cached.value {
-                    cx.drop_image(image, None);
+                    cache.retired.push(image);
                 }
             }
-            if let Some(cached) = cache.condemned.remove(key)
+            if let Some(cached) = cache.condemned.remove(&key)
                 && let Ok(image) = cached.value
             {
-                cx.drop_image(image, None);
+                cache.retired.push(image);
             }
             cx.remove_asset::<ArtworkResourceLoader>(&ArtworkSource {
-                resource: key.0.clone(),
+                resource: key.0,
                 edge: key.1,
             });
         }
+        cache.condemned_at = Some(Instant::now());
+        advance_epoch();
         cx.refresh_windows();
     });
 }
 
 /// Lays out `element` without drawing it, so the covers inside start loading before it
 /// scrolls into view. Those loads take at most `PREFETCH_PENDING` of the slots, so a cover
-/// already on screen never waits behind one that is not.
-pub fn prefetch(mut element: AnyElement, window: &mut Window, cx: &mut App) {
+/// already on screen never waits behind one that is not. Answers whether every cover it asked
+/// for was ready, in which case laying it out again gains nothing until [`artwork_epoch`]
+/// moves.
+pub fn prefetch(mut element: AnyElement, window: &mut Window, cx: &mut App) -> bool {
     let outer = PREFETCHING.replace(true);
+    let missed = PREFETCH_MISSED.replace(false);
     element.request_layout(window, cx);
     PREFETCHING.set(outer);
+    let ready = !PREFETCH_MISSED.get();
+    PREFETCH_MISSED.set(missed || !ready);
+    ready
+}
+
+/// Counts the changes to the cover cache. A prefetch that found every cover ready under one
+/// count finds them ready again under the same count, so it can be left out until it moves.
+pub(crate) fn artwork_epoch() -> u64 {
+    EPOCH.get()
+}
+
+fn advance_epoch() {
+    EPOCH.set(EPOCH.get().wrapping_add(1));
 }
 
 /// Whether `prefetch` is laying out what is being built, which will not be drawn. An element
@@ -929,20 +1015,21 @@ pub fn prefetching() -> bool {
 /// covers are loading when they scroll in. It takes no room and draws nothing.
 pub struct Prefetch {
     rows: Vec<AnyElement>,
+    settled: Option<Settled>,
 }
 
 impl Prefetch {
     pub fn new(rows: impl IntoIterator<Item = AnyElement>) -> Self {
         Self {
             rows: rows.into_iter().collect(),
+            settled: None,
         }
     }
-}
 
-impl IntoElement for Prefetch {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
+    /// Tells `settled` once the rows are laid out whether every cover they asked for was
+    /// ready, as [`prefetch`] answers it.
+    pub fn on_settled(mut self, settled: impl FnOnce(bool) + 'static) -> Self {
+        self.settled = Some(Box::new(settled));
         self
     }
 }
@@ -966,8 +1053,12 @@ impl Element for Prefetch {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut ready = true;
         for row in self.rows.drain(..) {
-            prefetch(row, window, cx);
+            ready &= prefetch(row, window, cx);
+        }
+        if let Some(settled) = self.settled.take() {
+            settled(ready);
         }
         let style = Style {
             position: Position::Absolute,
@@ -1214,7 +1305,11 @@ impl RenderOnce for Artwork {
                     false => sample_edge(sampled, window),
                 };
                 if PREFETCHING.get() {
-                    cache.update(cx, |cache, cx| cache.load_at(&resource, edge, window, cx));
+                    let loaded =
+                        cache.update(cx, |cache, cx| cache.load_at(&resource, edge, window, cx));
+                    if loaded.is_none() {
+                        PREFETCH_MISSED.set(true);
+                    }
                     return div().w(size).h(tall).into_any_element();
                 }
                 // Drawn at once rather than after `img`'s loading delay, and under the cover,

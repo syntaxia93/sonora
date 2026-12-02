@@ -4,27 +4,27 @@ mod sort;
 
 use i18n::t;
 use std::cell::RefCell;
-use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
-use crate::shared::menus::{ItemMenu, TrackColumns};
+use crate::shared::menus::{Item, ItemMenu, TrackColumns};
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
 use gpui::prelude::StatefulInteractiveElement as _;
 use gpui::{
-    AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, WeakEntity, div,
 };
-use music::{Arrival, Track};
+use music::{Album, Arrival, ArtistRef, Track};
 use router::Destination;
 use state::{
-    Detail, History, Library, LibraryPart, Network, Origin, Playback, Progress, Reorder, Shelf,
-    Sonora,
+    ArtistDetail, Detail, History, Library, LibraryPart, Network, Origin, Playback, Progress,
+    Reorder, Shelf, Sonora,
 };
 use ui::{
-    ArrowRing, Button, Cell, ColumnSpec, Menu, Pending, Pin, ROW_GROUP, RowMoves, Scrollbar,
-    TableSource, TableState,
+    ArrowRing, Button, Cell, ColumnSpec, Menu, Pending, Pin, ROW_GROUP, RowMoves, Scrollbar, Sort,
+    TableSource, TableState, Text,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -32,8 +32,8 @@ use crate::shared::cells;
 use crate::shared::pins::{Pinned as _, origin_tag};
 
 pub(crate) use columns::{
-    HISTORY_COLUMNS, LIBRARY_COLUMNS, SONGS_COLUMNS, TrackField, album_columns, artist_columns,
-    playlist_columns,
+    HISTORY_COLUMNS, LIBRARY_COLUMNS, SONGS_COLUMNS, STATION_COLUMNS, TrackField, album_columns,
+    artist_columns, playlist_columns,
 };
 pub(crate) use sieve::TrackSieve;
 pub(crate) use sort::initial;
@@ -49,8 +49,19 @@ pub(crate) type PlaybackStatus = (Option<String>, Option<bool>, Option<Origin>);
 
 pub(crate) fn playback_status(playback: &Entity<Playback>, cx: &App) -> PlaybackStatus {
     let playback = playback.read(cx);
+    let (track, playing) = track_playback(playback, cx);
+    (track, playing, playback.shown_origin(cx))
+}
+
+fn track_playback(playback: &Playback, cx: &App) -> (Option<String>, Option<bool>) {
+    if let Some(remote) = playback.steered(cx) {
+        return (
+            remote.state.track.as_ref().map(|track| track.id.clone()),
+            remote.state.track.as_ref().map(|_| remote.state.playing),
+        );
+    }
     let track = playback.track().and_then(|track| track.id.clone());
-    (track, playback.control(), playback.origin(cx).cloned())
+    (track, playback.control())
 }
 pub(crate) trait Tracks: 'static {
     fn tracks<'a>(&self, cx: &'a App) -> Joined<'a, Track>;
@@ -189,7 +200,11 @@ pub(crate) struct TrackSource {
     reach: Reach,
     album: Option<Entity<Detail>>,
     playlist: Option<Entity<Detail>>,
+    /// The artist whose page lists the tracks, whose name the rows leave out.
+    artist: Option<Entity<ArtistDetail>>,
     history: Option<Entity<History>>,
+    /// Whether the rows are the listener's radio stations, which they put in order by dragging.
+    stations: bool,
     menu: ItemMenu,
     table: Option<WeakEntity<TableState<TrackSource>>>,
     sieve: TrackSieve,
@@ -236,7 +251,9 @@ impl TrackSource {
             reach: Reach::default(),
             album: None,
             playlist: None,
+            artist: None,
             history: None,
+            stations: false,
             menu: ItemMenu::new(playlist_scrollbar, cx),
             table: None,
             sieve: TrackSieve::default(),
@@ -297,6 +314,12 @@ impl TrackSource {
 
     pub(crate) fn table(mut self, table: WeakEntity<TableState<TrackSource>>) -> Self {
         self.table = Some(table);
+        self
+    }
+
+    /// Marks the rows as the listener's radio stations, which can be dragged into a new order.
+    pub(crate) fn stations(mut self) -> Self {
+        self.stations = true;
         self
     }
 
@@ -382,7 +405,7 @@ impl TrackSource {
     }
 
     /// The label a row rests at, or `None` to let the cell count the rows.
-    fn number(&self, track: &Track, cx: &App) -> Option<SharedString> {
+    fn number(&self, track: &Track, sectioned: bool, cx: &App) -> Option<SharedString> {
         if track.track_number == 0 {
             return None;
         }
@@ -390,6 +413,7 @@ impl TrackSource {
         match self.numbering(cx) {
             Numbering::Listing => None,
             Numbering::Track => Some(track.track_number.to_string().into()),
+            Numbering::Disc if sectioned => Some(track.track_number.to_string().into()),
             Numbering::Disc => Some(format!("{}.{}", disc(track), track.track_number).into()),
         }
     }
@@ -419,6 +443,11 @@ impl TrackSource {
         self
     }
 
+    pub(crate) fn with_artist(mut self, detail: Entity<ArtistDetail>) -> Self {
+        self.artist = Some(detail);
+        self
+    }
+
     pub(crate) fn with_history(mut self, history: Entity<History>) -> Self {
         self.history = Some(history);
         self
@@ -433,17 +462,57 @@ impl TrackSource {
         )
     }
 
-    fn album_cell(&self, cell: &Cell<TrackField>, track: &Track, color: Hsla) -> AnyElement {
-        let Some(album) = track.album_id.clone() else {
+    /// The album's name, which opens the album and, right-clicked, the album's own menu. In a row
+    /// with artists under the title it steps down a size, so the title leads the row.
+    fn album_cell(
+        &self,
+        cell: &Cell<TrackField>,
+        track: &Track,
+        color: Hsla,
+        cx: &App,
+    ) -> AnyElement {
+        let name = self.album_name(cell, track, color, cx);
+        match cell.stacked {
+            true => div()
+                .flex_none()
+                .h_full()
+                .text_size(cx.theme().text(Text::Label))
+                .child(name)
+                .into_any_element(),
+            false => name,
+        }
+    }
+
+    fn album_name(
+        &self,
+        cell: &Cell<TrackField>,
+        track: &Track,
+        color: Hsla,
+        cx: &App,
+    ) -> AnyElement {
+        let Some(id) = track.album_id.clone() else {
             return cells::dim(cell, track.album.clone(), color);
         };
+        let album = Sonora::global(cx)
+            .library
+            .read(cx)
+            .album(&id)
+            .cloned()
+            .unwrap_or_else(|| Album {
+                id: id.clone(),
+                name: track.album.clone(),
+                artists: track.album_artist.clone(),
+                cover: track.cover.clone(),
+                ..Album::default()
+            });
 
         cells::link(
             cell,
             "album",
             track.album.clone(),
             color,
-            Destination::Album(album.into()),
+            Destination::Album(id.into()),
+            Some(Item::Album(album)),
         )
     }
 
@@ -460,7 +529,11 @@ impl TrackSource {
 
     fn index_cell(&self, cell: &Cell<TrackField>, track: &Track, cx: &App) -> AnyElement {
         let playing = self.now_playing(cell.row, cx);
-        let playable = self.plays_now(track, cx);
+        let playable = self.plays_now(track, cx)
+            && !self
+                .playlist
+                .as_ref()
+                .is_some_and(|detail| detail.read(cx).previewing_playlist());
         let (preload, press) = match playable {
             false => (None, None),
             true => {
@@ -489,7 +562,7 @@ impl TrackSource {
             }
         };
 
-        let number = self.number(track, cx);
+        let number = self.number(track, cell.sectioned, cx);
 
         cells::index(cell, playing, playable, number, preload, press, cx)
     }
@@ -499,6 +572,7 @@ impl TrackSource {
         cell: &Cell<TrackField>,
         track: &Track,
         color: Option<Hsla>,
+        detail: Hsla,
         cx: &App,
     ) -> AnyElement {
         cells::title(
@@ -506,7 +580,14 @@ impl TrackSource {
             track.name.clone(),
             color,
             track.explicit.then(|| t!("song-explicit")),
-            None,
+            self.names_artists(cell, track, cx).then(|| {
+                cells::artists_under(
+                    track.artist_refs.clone(),
+                    track.artists.clone(),
+                    detail,
+                    cx.theme(),
+                )
+            }),
             match self.marks_local(cx)
                 && track.id.as_deref().is_some_and(|id| Shelf::of(id).local())
             {
@@ -515,6 +596,44 @@ impl TrackSource {
             },
             self.liked_button(cell, track, cx),
         )
+    }
+
+    /// Whether the title names the track's artists under it. An album page has no artist column
+    /// and names them only on a track whose artists differ from the album's. Any other table names
+    /// them once it folded its artist column, unless they are the artist whose page it is.
+    fn names_artists(&self, cell: &Cell<TrackField>, track: &Track, cx: &App) -> bool {
+        let shown = match self.album.is_some() {
+            true => true,
+            false => cell.carries == Some(TrackField::Artists),
+        };
+        shown && !track.artists.is_empty() && !self.credits_page_artists(track, cx)
+    }
+
+    /// Whether a track credits exactly the artists its page is about, an album's own artists or the
+    /// artist whose page lists it, so naming them on its row would only repeat the page.
+    fn credits_page_artists(&self, track: &Track, cx: &App) -> bool {
+        let page = match (&self.album, &self.artist) {
+            (Some(album), _) => album
+                .read(cx)
+                .header()
+                .map(|header| (lowered(&header.artist_refs), header.artist.clone())),
+            (None, Some(artist)) => artist.read(cx).artist().map(|artist| {
+                (
+                    BTreeSet::from([artist.name.to_lowercase()]),
+                    Some(artist.name.clone()),
+                )
+            }),
+            (None, None) => None,
+        };
+        let Some((names, joined)) = page else {
+            return false;
+        };
+        match names.is_empty() || track.artist_refs.is_empty() {
+            true => {
+                joined.is_some_and(|joined| joined.to_lowercase() == track.artists.to_lowercase())
+            }
+            false => names == lowered(&track.artist_refs),
+        }
     }
 
     fn liked_button(&self, cell: &Cell<TrackField>, track: &Track, cx: &App) -> Option<AnyElement> {
@@ -531,9 +650,12 @@ impl TrackSource {
         let library = library.clone();
         let source = self.provider.clone();
         let at = cell.row;
+        // Every album opens in the same screen, so a button keyed by its row would carry the
+        // last album's heart over and play a swap from it.
+        let key = (ElementId::from("toggle-liked-track"), id);
 
         Some(
-            Button::new(("toggle-liked-track", cell.row))
+            Button::new(key)
                 .ghost()
                 .backgroundless()
                 .small()
@@ -564,11 +686,10 @@ impl TrackSource {
         )
     }
 
-    /// The row's `Playback::control` when it holds the current track. A track listed twice
-    /// counts only at its first row.
+    /// Whether the current track is playing locally or remotely, for its first row only.
     pub(crate) fn now_playing(&self, row: usize, cx: &App) -> Option<bool> {
-        let playback = self.playback.read(cx);
-        let current = playback.track()?.id.as_deref()?;
+        let (current, playing) = track_playback(self.playback.read(cx), cx);
+        let current = current.as_deref()?;
         let tracks = self.provider.tracks(cx);
         if tracks.get(row)?.id.as_deref() != Some(current) {
             return None;
@@ -577,7 +698,7 @@ impl TrackSource {
             .iter()
             .position(|track| track.id.as_deref() == Some(current))?;
 
-        (sole == row).then(|| playback.control()).flatten()
+        playing.filter(|_| sole == row)
     }
 
     pub(crate) fn at(&self, row: usize, cx: &App) -> Option<Track> {
@@ -624,7 +745,7 @@ impl TableSource for TrackSource {
         match field {
             TrackField::Artists => tracks.iter().any(|track| !track.artists.is_empty()),
             TrackField::Album => tracks.iter().any(|track| !track.album.is_empty()),
-            TrackField::Genre => tracks.iter().any(|track| !track.tags.is_empty()),
+            TrackField::Genre => tracks.iter().any(|track| !track.genres.is_empty()),
             TrackField::AddedAt => tracks
                 .iter()
                 .any(|track| self.provider.added_at(track, cx).is_some()),
@@ -808,10 +929,10 @@ impl TableSource for TrackSource {
 
         match cell.field {
             TrackField::Cover => cells::artwork(&cell, track.cover.clone()),
-            TrackField::Title => self.title_cell(&cell, track, title, cx),
+            TrackField::Title => self.title_cell(&cell, track, title, detail, cx),
             TrackField::Artists => self.artist_cell(&cell, track, detail),
-            TrackField::Album => self.album_cell(&cell, track, detail),
-            TrackField::Genre => cells::dim(&cell, track.tags.join(", "), detail),
+            TrackField::Album => self.album_cell(&cell, track, detail, cx),
+            TrackField::Genre => cells::dim(&cell, track.genres.join(", "), detail),
             TrackField::AddedAt => cells::credited(
                 &cell,
                 track.added_by.as_deref(),
@@ -839,6 +960,12 @@ impl TableSource for TrackSource {
     }
 
     fn picking(&self) -> bool {
+        true
+    }
+
+    /// A track list keeps one row height whether or not its artists sit under the titles, so
+    /// turning the artist column on or narrowing the window never resizes the rows.
+    fn tall(&self) -> bool {
         true
     }
 
@@ -876,6 +1003,9 @@ impl TableSource for TrackSource {
     /// A playlist's rows move when its provider keeps the order, and are refused with a
     /// message when the playlist is the listener's but the provider keeps none.
     fn row_moves(&self, cx: &App) -> RowMoves {
+        if self.stations {
+            return RowMoves::On;
+        }
         let Some(detail) = &self.playlist else {
             return RowMoves::Off;
         };
@@ -890,28 +1020,42 @@ impl TableSource for TrackSource {
         self.menu.reset(cx);
     }
 
-    fn compare(&self, field: TrackField, a: usize, b: usize, cx: &App) -> Ordering {
+    /// Reads the track list and its order of arrival once, and each row's key once, rather
+    /// than through the library on every comparison.
+    fn sort(&self, field: TrackField, direction: Sort, rows: &mut [usize], cx: &App) {
         let tracks = self.provider.tracks(cx);
         match (field, self.provider.arrival(cx)) {
-            (TrackField::AddedAt, Some(arrival)) => sort::by_arrival(arrival, a, b),
-            (TrackField::AddedAt, None) => {
-                let at = |row| {
-                    tracks
-                        .get(row)
-                        .and_then(|track| self.provider.added_at(track, cx))
-                };
-                at(a).cmp(&at(b))
-            }
-            (TrackField::LikedAt, _) => {
-                let at = |row| tracks.get(row).and_then(|track| self.liked_at(track, cx));
-                at(a).cmp(&at(b))
-            }
-            _ => sort::compare(tracks, field, a, b),
+            (TrackField::AddedAt, Some(arrival)) => sort::by_arrival(arrival, direction, rows),
+            (TrackField::AddedAt, None) => sort::ranked(rows, direction, |row| {
+                tracks
+                    .get(row)
+                    .and_then(|track| self.provider.added_at(track, cx))
+            }),
+            (TrackField::LikedAt, _) => sort::ranked(rows, direction, |row| {
+                tracks.get(row).and_then(|track| self.liked_at(track, cx))
+            }),
+            _ => sort::by_field(tracks, field, direction, rows),
         }
     }
 
     fn group(&self, field: TrackField, row: usize, cx: &App) -> Option<SharedString> {
         sort::group(self.provider.tracks(cx), field, row)
+    }
+
+    /// An album that spans more than one disc sections its tracks by disc.
+    fn section(&self, row: usize, cx: &App) -> Option<u32> {
+        match self.numbering(cx) {
+            Numbering::Disc => self.provider.tracks(cx).get(row).map(disc),
+            _ => None,
+        }
+    }
+
+    fn heading(&self, section: u32, _cx: &App) -> SharedString {
+        t!("album-disc", number = section)
+    }
+
+    fn heading_icon(&self) -> Option<&'static str> {
+        Some("icons/disc-3.svg")
     }
 }
 
@@ -955,6 +1099,14 @@ fn download_mark(cell: &Cell<TrackField>, track: &Track, cx: &App) -> Option<Any
 pub(crate) fn follow_downloads<T: 'static>(cx: &mut Context<T>) {
     let downloads = Sonora::global(cx).downloads.clone();
     cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
+}
+
+/// The lowercased names of a credit, to compare credits regardless of capitalisation and order.
+fn lowered(artists: &[ArtistRef]) -> BTreeSet<String> {
+    artists
+        .iter()
+        .map(|artist| artist.name.to_lowercase())
+        .collect()
 }
 
 #[cfg(test)]

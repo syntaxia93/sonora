@@ -5,6 +5,7 @@ members-picked = Queued the song playing now
 # login
 login-restoring = Checking your saved session…
 login-authorizing = Waiting for authorization in your browser…
+login-browser-confirmed = Sign-in complete. You can return to Sonora.
 login-signed-in = Signed in as { $name }
 login-failed-title = Sign-in failed
 login-window-title = Sign in to { $provider }
@@ -65,6 +66,8 @@ login-providers = Music services
 login-welcome-title = Welcome to Sonora
 login-welcome-detail = You can add more services later in Settings.
 login-or = or
+login-offline-title = Offline
+login-offline-use = Continue offline
 
 # album and playlist pages
 
@@ -93,6 +96,7 @@ artist-appears-on = Appears on
 album-also-like = You might also like
 album-tab-artists = Artists
 album-label = ℗ { $label }
+album-disc = Disc { $number }
 
 # user profile page
 user-eyebrow = Profile
@@ -126,11 +130,12 @@ home-top-songs = Top songs
 # powerbar (quick search)
 powerbar-title = Quick search
 powerbar-open = Open
+powerbar-queue = Queue
 powerbar-song = Go to song
 
 # search page
 search-placeholder = What do you want to listen to?
-search-browse = Browse all
+search-browse = Browse
 search-submit = Search
 search-open-link = Open link in Sonora
 search-recent = Recent searches
@@ -153,6 +158,7 @@ song-eyebrow = Song
 song-view-album = View album
 song-about = About this song
 song-album = Album
+song-album-artist = Album artist
 song-released = Released
 song-streams = Streams
 song-position = Position
@@ -164,6 +170,9 @@ song-credits = Credits
 song-performed-by = Performed by
 song-details = Genres & details
 song-genres = Genres
+song-tempo = Tempo
+song-moods = Moods
+song-tags = Tags
 song-language = Language
 song-content = Content
 song-explicit = Explicit
@@ -191,6 +200,7 @@ tags-disc = Disc number
 tags-disc-total = Discs in release
 tags-album = Album
 tags-album-artist = Album artist
+tags-album-artists = Album artists
 tags-year = Year
 tags-genre = Genre
 tags-composer = Composer

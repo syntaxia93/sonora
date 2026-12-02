@@ -1,4 +1,4 @@
-//! Turns a picture the listener picked into a playlist cover a provider accepts.
+//! Handles cover art received from a provider or picked for a playlist.
 
 use std::fmt;
 use std::io::{Cursor, Read as _};
@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result, bail};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageReader};
+use reqwest::header::{CACHE_CONTROL, ETAG, LAST_MODIFIED};
 
 /// The largest picture Sonora reads before cropping, so a huge photo fails quickly instead of
 /// holding hundreds of megabytes while it decodes.
@@ -16,6 +17,29 @@ const MAX_SOURCE: u64 = 40 * 1024 * 1024;
 const SNIFF: u64 = 64;
 /// The JPEG qualities tried in turn until the cover fits a provider's byte limit.
 const QUALITIES: [u8; 6] = [90, 82, 74, 66, 58, 50];
+
+/// Whether a Subsonic cover endpoint returned a temporary picture while resolving its art.
+/// Other endpoints can serve real pictures with the same cache headers.
+pub fn is_stand_in(response: &reqwest::Response) -> bool {
+    let path = response.url().path();
+    let headers = response.headers();
+    if !path
+        .strip_suffix(".view")
+        .unwrap_or(path)
+        .ends_with("/rest/getCoverArt")
+        || headers.contains_key(ETAG)
+        || headers.contains_key(LAST_MODIFIED)
+    {
+        return false;
+    }
+    headers.get_all(CACHE_CONTROL).iter().any(|value| {
+        value.to_str().is_ok_and(|value| {
+            value
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("no-store"))
+        })
+    })
+}
 
 /// Why a file cannot become a cover. It travels in the `anyhow` chain, so a caller can tell
 /// the listener's file apart from a provider that refused.

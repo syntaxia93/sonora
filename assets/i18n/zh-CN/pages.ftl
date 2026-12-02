@@ -5,6 +5,7 @@ members-picked = 将当前播放的歌曲加入了队列
 # login
 login-restoring = 正在检查已保存的会话…
 login-authorizing = 正在浏览器中等待授权…
+login-browser-confirmed = 登录完成。你可以返回 Sonora 了。
 login-signed-in = 已登录为 { $name }
 login-failed-title = 登录失败
 login-window-title = 使用 { $provider } 登录
@@ -65,6 +66,8 @@ login-providers = 音乐服务
 login-welcome-title = 欢迎使用 Sonora
 login-welcome-detail = 稍后可在设置中添加更多服务。
 login-or = 或
+login-offline-title = 离线
+login-offline-use = 离线继续
 
 # album and playlist pages
 
@@ -93,6 +96,7 @@ artist-appears-on = 参与作品
 album-also-like = 你可能还喜欢
 album-tab-artists = 歌手
 album-label = ℗ { $label }
+album-disc = 第 { $number } 碟
 
 # user profile page
 user-eyebrow = 个人资料
@@ -126,11 +130,12 @@ home-top-songs = 热门单曲
 # powerbar (quick search)
 powerbar-title = 快速搜索
 powerbar-open = 打开
+powerbar-queue = 加入队列
 powerbar-song = 前往歌曲
 
 # search page
 search-placeholder = 你想听什么？
-search-browse = 浏览全部
+search-browse = 浏览
 search-submit = 搜索
 search-open-link = 在 Sonora 中打开链接
 search-recent = 最近搜索
@@ -153,6 +158,7 @@ song-eyebrow = 歌曲
 song-view-album = 查看专辑
 song-about = 关于这首歌
 song-album = 专辑
+song-album-artist = 专辑歌手
 song-released = 发行日期
 song-streams = 播放次数
 song-position = 位置
@@ -164,6 +170,9 @@ song-credits = 制作人员
 song-performed-by = 表演者
 song-details = 流派和详情
 song-genres = 流派
+song-tempo = 速度
+song-moods = 情绪
+song-tags = 标签
 song-language = 语言
 song-content = 内容
 song-explicit = 露骨内容
@@ -191,6 +200,7 @@ tags-disc = 碟片编号
 tags-disc-total = 发行碟片总数
 tags-album = 专辑
 tags-album-artist = 专辑歌手
+tags-album-artists = 专辑歌手
 tags-year = 年份
 tags-genre = 流派
 tags-composer = 作曲家

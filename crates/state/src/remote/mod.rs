@@ -1,12 +1,12 @@
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use music::Track;
-use reqwest::header::{CACHE_CONTROL, ETAG, LAST_MODIFIED};
 use tokio::sync::mpsc;
 
 use crate::{Cover, Io, Playback, PlaybackState, Queue, Repeat, Sonora, join};
@@ -30,6 +30,9 @@ const ARTWORK: &str = "artwork";
 /// How many covers the artwork folder keeps. The widget shows only the current track's, so the
 /// rest just save a download when the listener goes back.
 const KEPT_COVERS: usize = 32;
+/// How long a cover download may take before it is given up and logged, so a stalled request
+/// does not hang until the next track replaces it.
+const COVER_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct Attached {
     _remote: Entity<Remote>,
@@ -91,6 +94,9 @@ pub struct Remote {
     /// the stream loads can be republished without dropping the cover already on show.
     art: Option<String>,
     length: Option<Duration>,
+    /// The title, artists and album last handed to the widget. A radio station renames its track
+    /// with every song it plays, under the same id.
+    named: Option<(String, String, String)>,
     reported: Option<PlaybackState>,
     at: Duration,
     /// When `at` was published, so the next position can be checked against steady playback.
@@ -138,6 +144,7 @@ impl Remote {
             source: None,
             art: None,
             length: None,
+            named: None,
             reported: None,
             at: Duration::ZERO,
             stamp: Instant::now(),
@@ -225,7 +232,16 @@ impl Remote {
                 self.artwork = Some(self.fetch_artwork(track, url, cx));
             }
         }
-        if track.map(|track| track.duration) != self.length {
+        let named = track.map(|track| {
+            (
+                track.name.clone(),
+                track.artists.clone(),
+                track.album.clone(),
+            )
+        });
+        let renamed = !moved && named != self.named;
+        self.named = named;
+        if renamed || track.map(|track| track.duration) != self.length {
             let art = self.art.take();
             self.describe(track, art.as_deref(), cx);
         }
@@ -283,7 +299,7 @@ impl Remote {
             let fetched = join(io.spawn(async move { artwork(&url).await })).await;
             let path = match fetched {
                 Ok(path) => path,
-                Err(error) => return log::debug!("remote: cannot fetch the cover: {error:#}"),
+                Err(error) => return log::warn!("remote: cannot fetch the cover: {error:#}"),
             };
             this.update(cx, |this, cx| {
                 let current = this.playback.read(cx).shown_track(cx);
@@ -303,9 +319,9 @@ fn is_remote(cover: &str) -> bool {
     cover.starts_with("http://") || cover.starts_with("https://")
 }
 
-/// The cached file for a cover url, downloaded on first sight. The bytes have to decode as an
-/// image before they are kept, so the widget never opens something it cannot draw, and a
-/// stand-in for art the server has not resolved is refused rather than kept as the cover.
+/// The cached file for a cover url, downloaded on first sight. The bytes have to open as an image
+/// of a format the widget draws before they are kept. Only the header is read for that, since
+/// nothing here needs the pixels. A server's temporary stand-in is not kept as the cover.
 async fn artwork(url: &str) -> Result<PathBuf> {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -330,49 +346,39 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         }
     }
 
-    let response = reqwest::get(url)
+    let response = music::tls::client()
+        .get(url)
+        .timeout(COVER_TIMEOUT)
+        .send()
         .await
+        .map_err(reqwest::Error::without_url)
         .context("cannot request the cover")?
         .error_for_status()
+        .map_err(reqwest::Error::without_url)
         .context("the cover request was refused")?;
     // A cover the server has not resolved yet is answered with a stand-in of its own, and one kept
     // here would be handed to the media widget for good: these bytes are read back for the url,
     // long after the art they stand for has arrived.
-    if is_stand_in(response.headers()) {
+    if music::cover::is_stand_in(&response) {
         return Err(anyhow::anyhow!(
             "the cover is a stand-in for art the server has not resolved"
         ));
     }
-    let bytes = response.bytes().await.context("cannot read the cover")?;
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(reqwest::Error::without_url)
+        .context("cannot read the cover")?;
     let format = image::guess_format(&bytes).context("cannot tell the cover format")?;
-    image::load_from_memory_with_format(&bytes, format).context("cannot decode the cover")?;
+    image::ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .context("cannot decode the cover")?;
 
     std::fs::create_dir_all(&dir).context("cannot create the artwork cache")?;
     let path = dir.join(&key).with_extension(extension(format));
     std::fs::write(&path, &bytes).context("cannot store the cover")?;
     trim(&dir);
     Ok(path)
-}
-
-/// Whether an answer is the server's own stand-in for art it has not resolved, rather than art.
-///
-/// Navidrome's note on its placeholders is that they are "transient stand-ins for unresolved art:
-/// never cached, no validators", and a picture kept from one is a blue disc on the media widget
-/// long after the real art it stands for has arrived.
-fn is_stand_in(headers: &reqwest::header::HeaderMap) -> bool {
-    if headers.contains_key(ETAG) || headers.contains_key(LAST_MODIFIED) {
-        return false;
-    }
-    let Some(control) = headers.get(CACHE_CONTROL) else {
-        return false;
-    };
-    let Ok(value) = control.to_str() else {
-        return false;
-    };
-    value
-        .split(',')
-        .map(str::trim)
-        .any(|value| value.eq_ignore_ascii_case("no-store"))
 }
 
 /// Deletes all but the [`KEPT_COVERS`] most recently used covers in `dir`. A cover the widget

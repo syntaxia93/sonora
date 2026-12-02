@@ -16,7 +16,7 @@ use serde_json::{Map, Number, Value};
 /// differ only in delete error mapping, which these calls do not use), and the live exercise
 /// ran against 0.64.2. An earlier Navidrome may answer them, but only a version whose
 /// contract was verified is declared.
-pub(crate) const NAVIDROME_SMART: (u32, u32) = (0, 64);
+pub const NAVIDROME_SMART: (u32, u32) = (0, 64);
 
 /// What one playlist's rules look like on the provider, enough for an editor to open it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,7 +43,7 @@ pub struct SmartPlaylist {
 impl SmartPlaylist {
     /// Reads the native playlist answer shared by the Navidrome and Subsonic providers.
     /// A null rules value marks an ordinary playlist, and ownership ignores name case.
-    pub(crate) fn from_wire(value: &Value, username: &str) -> anyhow::Result<Self> {
+    pub fn from_wire(value: &Value, username: &str) -> anyhow::Result<Self> {
         let rules =
             match value["rules"].is_null() {
                 true => None,
@@ -90,7 +90,7 @@ impl SmartPlaylistUpdate {
     }
 
     /// Refuses an empty edit or invalid rules before either provider sends a request.
-    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         if self.is_empty() {
             anyhow::bail!("the edit changes nothing");
         }
@@ -101,7 +101,7 @@ impl SmartPlaylistUpdate {
     }
 
     /// The request body carrying exactly the fields set on the update.
-    pub(crate) fn to_wire(&self) -> Value {
+    pub fn to_wire(&self) -> Value {
         let mut body = Map::new();
         if let Some(name) = &self.name {
             body.insert("name".into(), Value::String(name.clone()));
@@ -285,7 +285,7 @@ impl SmartRules {
     }
 
     /// Refuses rules the server cannot evaluate before a provider signs in or saves them.
-    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         let problems = self.problems();
         if problems.is_empty() {
             return Ok(());
@@ -831,7 +831,7 @@ fn rules_from_wire(value: &Value) -> Result<Vec<Rule>, String> {
 }
 
 /// Reads the major and minor server release, ignoring the patch and any suffix.
-pub(crate) fn navidrome_version(version: &str) -> Option<(u32, u32)> {
+pub fn navidrome_version(version: &str) -> Option<(u32, u32)> {
     let mut parts = version.split(|letter: char| !letter.is_ascii_digit());
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;

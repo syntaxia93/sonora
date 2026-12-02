@@ -9,7 +9,9 @@ use rusqlite::{Connection, params, params_from_iter};
 use storage::Database;
 
 use crate::playback::PlaybackEvent;
-use crate::{Io, Outcome, Playback, Session, SessionEvent, SessionState, Toast, Toasts, join};
+use crate::{
+    Io, Outcome, Playback, Session, SessionEvent, SessionState, Toast, Toasts, Whence, join,
+};
 
 /// How many plays of one account the history keeps, on disk and in the list.
 const LOCAL_LIMIT: usize = 5000;
@@ -273,7 +275,8 @@ impl History {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn | SessionEvent::Reconnected => this.refresh(cx),
             SessionEvent::SignedOut => this.reset(cx),
-            SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
+            SessionEvent::LocalChanged => this.refresh(cx),
+            SessionEvent::WentOffline => {}
         })
         .detach();
         cx.subscribe(&playback, |this, _, event, cx| match event {
@@ -553,6 +556,8 @@ impl History {
         }));
     }
 
+    /// Adds the track now playing to the history and tells its provider. A radio station is no
+    /// song, so it is never recorded.
     fn record(&mut self, cx: &mut Context<Self>) {
         let Some(scope) = self.scope(cx) else {
             return;
@@ -560,7 +565,9 @@ impl History {
         let Some(mut track) = self.playback.read(cx).track().cloned() else {
             return;
         };
-        let Some(track_id) = track.id.clone() else {
+        let Some(track_id) = track.id.clone().filter(|id| !music::is_station_id(id)) else {
+            // the song played before the station counts again once it comes back
+            self.active = None;
             return;
         };
         let Some(provider) = self.session.read(cx).slug_for(&track_id) else {
@@ -609,8 +616,14 @@ impl History {
             return;
         };
         let track_id = track_id.to_owned();
+        let playlist_id = self
+            .playback
+            .read(cx)
+            .origin(cx)
+            .filter(|origin| origin.whence == Whence::Playlist)
+            .map(|origin| origin.id.clone());
         self.io.spawn(async move {
-            if let Err(error) = client.report_play(&track_id).await {
+            if let Err(error) = client.report_play(&track_id, playlist_id.as_deref()).await {
                 log::warn!("history: cannot report the play to the provider: {error:#}");
             }
         });
@@ -621,7 +634,10 @@ impl History {
         let SessionState::SignedIn(profile) = session.state() else {
             return None;
         };
-        let provider = session.provider_slug()?;
+        let provider = match session.local_only() {
+            true => session.local_slug(),
+            false => session.provider_slug()?,
+        };
         Some(format!("{provider}:{}", profile.id))
     }
 

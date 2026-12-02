@@ -1,7 +1,7 @@
 use gpui::{App, Context, Global, Menu, MenuItem, OsAction};
 use i18n::t;
 use input::{
-    CloseWindow, DecreaseFontSize, Hide, HideOthers, IncreaseFontSize, MinimizeWindow,
+    CloseWindow, CycleRepeat, DecreaseFontSize, Hide, HideOthers, IncreaseFontSize, MinimizeWindow,
     OpenSettings, Quit, Redo, Refresh, ResetFontSize, SeekBack, SeekForward, ShowAll, SignOut,
     SongNext, SongPrevious, TogglePlayback, ToggleRepeat, ToggleShuffle, Undo, VolumeDown,
     VolumeUp, ZoomWindow,
@@ -116,6 +116,11 @@ pub fn register(lingers: bool, cx: &mut App) {
         playback.update(cx, |playback, cx| playback.toggle_repeat(cx));
     });
 
+    cx.on_action(|_: &CycleRepeat, cx: &mut App| {
+        let playback = Sonora::global(cx).playback.clone();
+        playback.update(cx, |playback, cx| playback.cycle_repeat(cx));
+    });
+
     cx.on_action(|_: &Undo, cx: &mut App| edit_equalizer(cx, Equalizer::undo));
     cx.on_action(|_: &Redo, cx: &mut App| edit_equalizer(cx, Equalizer::redo));
 
@@ -144,7 +149,7 @@ pub fn register(lingers: bool, cx: &mut App) {
 fn bind_keys(cx: &mut App) {
     let settings = Sonora::global(cx).settings.clone();
     let mut bound = settings.read(cx).keybinds().clone();
-    cx.bind_keys(input::bindings(&bound));
+    cx.bind_keys(input::bindings(&bound, cx));
     cx.observe(&settings, move |settings, cx| {
         let chosen = settings.read(cx).keybinds();
         if *chosen == bound {
@@ -152,7 +157,7 @@ fn bind_keys(cx: &mut App) {
         }
         bound = chosen.clone();
         cx.clear_key_bindings();
-        cx.bind_keys(input::bindings(&bound));
+        cx.bind_keys(input::bindings(&bound, cx));
         // the macOS menu bar reads its key equivalents when the menus are set
         cx.set_menus(menus());
     })

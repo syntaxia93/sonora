@@ -42,12 +42,16 @@ const TITLE: ColumnSpec<TrackField> = ColumnSpec {
     ..COLUMN
 };
 
+/// The artists of a track, off until the listener turns the column on. While it is off, or once a
+/// narrow table has no room for it, the artists draw under the title.
 const ARTISTS: ColumnSpec<TrackField> = ColumnSpec {
     field: TrackField::Artists,
     key: "artists",
     header: "column-artist",
     width: Width::Fill(0.212),
     rank: HANDY,
+    folds: true,
+    optional: true,
     ..COLUMN
 };
 
@@ -119,9 +123,11 @@ const DURATION: ColumnSpec<TrackField> = ColumnSpec {
     field: TrackField::Duration,
     key: "duration",
     header: "column-length",
+    icon: Some("icons/clock.svg"),
     align: TextAlign::Right,
     width: Width::Fixed(LENGTH),
     rank: USEFUL,
+    rigid: true,
     ..COLUMN
 };
 
@@ -137,11 +143,6 @@ const PLAYED_AT: ColumnSpec<TrackField> = ColumnSpec {
 const ALBUM_TITLE: ColumnSpec<TrackField> = ColumnSpec {
     width: Width::Fill(0.665),
     ..TITLE
-};
-
-const ALBUM_ARTISTS: ColumnSpec<TrackField> = ColumnSpec {
-    width: Width::Fill(0.335),
-    ..ARTISTS
 };
 
 const ALBUM_PLAYCOUNT: ColumnSpec<TrackField> = ColumnSpec {
@@ -178,6 +179,9 @@ pub(crate) const PLAYLIST_COLUMNS_BLEND: &[ColumnSpec<TrackField>] = &[
     INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_BY, DURATION,
 ];
 
+/// Internet radio stations, which have a name and a logo and none of a song's other columns.
+pub(crate) const STATION_COLUMNS: &[ColumnSpec<TrackField>] = &[INDEX, COVER, TITLE];
+
 pub(crate) const HISTORY_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, PLAYED_AT, DURATION,
 ];
@@ -201,16 +205,11 @@ pub(crate) const ARTIST_COLUMNS_LEAN: &[ColumnSpec<TrackField>] = &[
     DURATION,
 ];
 
-pub(crate) const ALBUM_COLUMNS: &[ColumnSpec<TrackField>] = &[
-    INDEX,
-    ALBUM_TITLE,
-    ALBUM_ARTISTS,
-    ALBUM_PLAYCOUNT,
-    ALBUM_DURATION,
-];
+pub(crate) const ALBUM_COLUMNS: &[ColumnSpec<TrackField>] =
+    &[INDEX, ALBUM_TITLE, ALBUM_PLAYCOUNT, ALBUM_DURATION];
 
 pub(crate) const ALBUM_COLUMNS_LEAN: &[ColumnSpec<TrackField>] =
-    &[INDEX, ALBUM_TITLE, ALBUM_ARTISTS, ALBUM_DURATION];
+    &[INDEX, ALBUM_TITLE, ALBUM_DURATION];
 
 pub(crate) fn playlist_columns(blend: bool, shared: bool) -> &'static [ColumnSpec<TrackField>] {
     match (blend, shared) {
