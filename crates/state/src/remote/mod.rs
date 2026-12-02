@@ -7,7 +7,6 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use music::Track;
-use reqwest::header::{CACHE_CONTROL, ETAG, LAST_MODIFIED};
 use tokio::sync::mpsc;
 
 use crate::{Cover, Io, Playback, PlaybackState, Queue, Repeat, Sonora, join};
@@ -352,18 +351,24 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         .timeout(COVER_TIMEOUT)
         .send()
         .await
+        .map_err(reqwest::Error::without_url)
         .context("cannot request the cover")?
         .error_for_status()
+        .map_err(reqwest::Error::without_url)
         .context("the cover request was refused")?;
     // A cover the server has not resolved yet is answered with a stand-in of its own, and one kept
     // here would be handed to the media widget for good: these bytes are read back for the url,
     // long after the art they stand for has arrived.
-    if is_stand_in(response.headers()) {
+    if music::cover::is_stand_in(&response) {
         return Err(anyhow::anyhow!(
             "the cover is a stand-in for art the server has not resolved"
         ));
     }
-    let bytes = response.bytes().await.context("cannot read the cover")?;
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(reqwest::Error::without_url)
+        .context("cannot read the cover")?;
     let format = image::guess_format(&bytes).context("cannot tell the cover format")?;
     image::ImageReader::with_format(Cursor::new(&bytes), format)
         .into_dimensions()
@@ -374,27 +379,6 @@ async fn artwork(url: &str) -> Result<PathBuf> {
     std::fs::write(&path, &bytes).context("cannot store the cover")?;
     trim(&dir);
     Ok(path)
-}
-
-/// Whether an answer is the server's own stand-in for art it has not resolved, rather than art.
-///
-/// Navidrome's note on its placeholders is that they are "transient stand-ins for unresolved art:
-/// never cached, no validators", and a picture kept from one is a blue disc on the media widget
-/// long after the real art it stands for has arrived.
-fn is_stand_in(headers: &reqwest::header::HeaderMap) -> bool {
-    if headers.contains_key(ETAG) || headers.contains_key(LAST_MODIFIED) {
-        return false;
-    }
-    let Some(control) = headers.get(CACHE_CONTROL) else {
-        return false;
-    };
-    let Ok(value) = control.to_str() else {
-        return false;
-    };
-    value
-        .split(',')
-        .map(str::trim)
-        .any(|value| value.eq_ignore_ascii_case("no-store"))
 }
 
 /// Deletes all but the [`KEPT_COVERS`] most recently used covers in `dir`. A cover the widget

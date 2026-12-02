@@ -149,6 +149,14 @@ fn fetch(
                         }
                         Err(error) => return Err(error.into()),
                     };
+                    // The asset logger prints errors. A private cover's URL and even the
+                    // server's error page can carry the account's credentials.
+                    let status = response.status();
+                    if !status.is_success() {
+                        return Err(ImageCacheError::Asset(
+                            format!("cover request returned HTTP {status}").into(),
+                        ));
+                    }
                     let mut body = Vec::new();
                     let read = response.body_mut().read_to_end(&mut body).await;
                     if let Err(error) = read {
@@ -158,16 +166,6 @@ fn fetch(
                         tries += 1;
                         executor.timer(RETRY_FAILED).await;
                         continue;
-                    }
-                    if !response.status().is_success() {
-                        let mut reason = String::from_utf8_lossy(&body).into_owned();
-                        let first_line = reason.lines().next().unwrap_or("").trim_end();
-                        reason.truncate(first_line.len());
-                        return Err(ImageCacheError::BadStatus {
-                            uri,
-                            status: response.status(),
-                            body: reason,
-                        });
                     }
                     return Ok(body);
                 }
@@ -431,7 +429,8 @@ struct ArtworkCache {
     /// Covers taken out of `items` and kept alive until the windows have redrawn once. See
     /// `condemn`.
     condemned: HashMap<ArtworkKey, Cached>,
-    condemned_soft: Vec<Arc<RenderImage>>,
+    /// Frames no longer available for reuse, released after the windows redraw.
+    retired: Vec<Arc<RenderImage>>,
     condemned_at: Option<Instant>,
     pending: HashMap<ArtworkKey, Instant>,
     soft: HashMap<(Resource, u32), Arc<RenderImage>>,
@@ -454,7 +453,7 @@ impl ArtworkCache {
             let cache = cx.new(|cx| Self {
                 items: HashMap::new(),
                 condemned: HashMap::new(),
-                condemned_soft: Vec::new(),
+                retired: Vec::new(),
                 condemned_at: None,
                 pending: HashMap::new(),
                 soft: HashMap::new(),
@@ -573,7 +572,7 @@ impl ArtworkCache {
                 cx.drop_image(image, None);
             }
         }
-        for image in std::mem::take(&mut self.condemned_soft) {
+        for image in std::mem::take(&mut self.retired) {
             cx.drop_image(image, None);
         }
     }
@@ -602,7 +601,7 @@ impl ArtworkCache {
             return found.clone();
         }
         if self.soft.len() >= SOFT_ITEMS {
-            self.condemned_soft
+            self.retired
                 .extend(self.soft.drain().map(|(_, image)| image));
             self.condemned_at = Some(Instant::now());
             cx.refresh_windows();
@@ -942,39 +941,38 @@ fn ask_again(cx: &mut App, everything: bool) {
         let mut asked: Vec<ArtworkKey> = cache
             .items
             .iter()
-            .filter(|(_, cached)| cached.value.is_err())
+            .chain(&cache.condemned)
+            .filter(|(_, cached)| everything || cached.value.is_err())
             .map(|(key, _)| key.clone())
             .collect();
         if everything {
-            asked.extend(cache.items.keys().cloned());
-            asked.extend(cache.condemned.keys().cloned());
+            asked.extend(std::mem::take(&mut cache.pending).into_keys());
             cache.tints.clear();
-            for image in std::mem::take(&mut cache.soft).into_values() {
-                cx.drop_image(image, None);
-            }
-        }
-        if asked.is_empty() {
+            cache.retired.extend(cache.soft.drain().map(|(_, image)| image));
+        } else if asked.is_empty() {
             return;
         }
-        // A cover already drawn is dropped rather than condemned: condemning one leaves it to be
-        // taken back by the next ask, which is exactly the ask that has to go out.
-        for key in &asked {
-            if let Some(cached) = cache.items.remove(key) {
+        // A new request must not reclaim the old decode, but a cached view can still draw its
+        // atlas tile until the refresh. Keep those frames alive through the usual reprieve.
+        for key in asked {
+            if let Some(cached) = cache.items.remove(&key) {
                 cache.bytes = cache.bytes.saturating_sub(cached.bytes);
                 if let Ok(image) = cached.value {
-                    cx.drop_image(image, None);
+                    cache.retired.push(image);
                 }
             }
-            if let Some(cached) = cache.condemned.remove(key)
+            if let Some(cached) = cache.condemned.remove(&key)
                 && let Ok(image) = cached.value
             {
-                cx.drop_image(image, None);
+                cache.retired.push(image);
             }
             cx.remove_asset::<ArtworkResourceLoader>(&ArtworkSource {
-                resource: key.0.clone(),
+                resource: key.0,
                 edge: key.1,
             });
         }
+        cache.condemned_at = Some(Instant::now());
+        advance_epoch();
         cx.refresh_windows();
     });
 }
