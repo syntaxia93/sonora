@@ -836,7 +836,7 @@ fn sung_by(rest: &str) -> (&str, Voice) {
 /// its own line under the line it belongs to.
 fn background(line: &str) -> Option<LyricsLane> {
     let body = line.trim().strip_prefix("[bg:")?.strip_suffix(']')?;
-    let (text, words) = spoken(body);
+    let (text, words) = spoken(body, None);
     if text.trim().is_empty() {
         return None;
     }
@@ -913,17 +913,18 @@ fn spoken(body: &str, at: Option<Duration>) -> (String, Option<Vec<LyricsWord>>)
 
     // A sheet that stamps each character puts its first character between the line's own stamp and
     // the next one, which leaves that character outside the timed segments.
-    if let Some(first) = segments
-        .first()
-        .filter(|segment| segment.at.is_none() && !segment.text.trim().is_empty())
+    if let Some(start) = at
+        && let Some(first) = segments
+            .first()
+            .filter(|segment| segment.at.is_none() && !segment.text.trim().is_empty())
     {
         words.push(LyricsWord {
-            start: at.unwrap_or(Duration::ZERO),
+            start,
             end: timed
                 .first()
                 .and_then(|segment| segment.at)
-                .unwrap_or_default()
-                .max(at.unwrap_or(Duration::ZERO)),
+                .unwrap_or(start)
+                .max(start),
             text: first.text.clone(),
         });
     }
