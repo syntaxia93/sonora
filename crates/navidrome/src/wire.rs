@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use lyrics::{lrc, plain};
-use music::{ReleaseDate, ReleaseType};
+use music::{ReleaseDate, ReleaseType, TrackId, TrackMeta};
 use serde::Deserialize;
 
 /// A song, as `/api/song` hands it over. Every field the server leaves out comes back empty,
@@ -161,33 +161,37 @@ pub fn track(source: Song, cover: Option<String>) -> music::Track {
         false => source.album_artist,
     };
     music::Track {
-        id: Some(source.id),
+        id: Some(TrackId::Provider(source.id)),
         name: source.title,
         // a file the server cannot find is not one it can hand over
         playable: !source.missing,
-        artists,
-        artist_refs,
-        album: source.album,
-        album_artist,
-        album_id: unless_empty(source.album_id),
-        cover,
+        artists: artists.into(),
+        artist_refs: artist_refs.into(),
+        album: source.album.into(),
+        album_artist: album_artist.into(),
+        album_id: unless_empty(source.album_id).map(Into::into),
+        cover: cover.map(Into::into),
         duration: length(source.duration),
         added_at: moment(Some(&source.created_at)),
         release_date: ReleaseDate::parse(&source.date)
             .or_else(|| ReleaseDate::from_parts(source.year, 0, 0)),
-        playcount: match source.play_count {
-            0 => None,
-            count => Some(count),
-        },
         explicit: source.explicit_status == "e",
         track_number: source.track_number,
         disc_number: source.disc_number.max(1),
-        isrc: source.tags.isrc.into_iter().find(|id| !id.is_empty()),
         genres,
-        tags: source.tags.grouping,
-        moods: source.tags.mood,
-        bpm: source.bpm.filter(|bpm| *bpm > 0.0),
-        languages: source.tags.language,
+        meta: TrackMeta {
+            playcount: match source.play_count {
+                0 => None,
+                count => Some(count),
+            },
+            isrc: source.tags.isrc.into_iter().find(|id| !id.is_empty()),
+            tags: source.tags.grouping,
+            moods: source.tags.mood,
+            bpm: source.bpm.filter(|bpm| *bpm > 0.0),
+            languages: source.tags.language,
+            ..TrackMeta::default()
+        }
+        .into(),
         ..music::Track::default()
     }
 }
@@ -516,25 +520,25 @@ mod tests {
             Some("http://host/rest/getCoverArt?id=mf-x".to_owned()),
         );
 
-        assert_eq!(track.id.as_deref(), Some("3INJ08VersI4pgzzu17N5N"));
+        assert_eq!(track.provider_id(), Some("3INJ08VersI4pgzzu17N5N"));
         assert_eq!(track.name, "为难");
         assert!(track.playable);
-        assert_eq!(track.artists, "张靓颖");
+        assert_eq!(&*track.artists, "张靓颖");
         assert_eq!(track.artist_refs.len(), 1);
         assert_eq!(
             track.artist_refs[0].id.as_deref(),
             Some("5rcAfvtBqvfZz0uv8uEat4")
         );
-        assert_eq!(track.album, "张靓颖@音乐");
+        assert_eq!(&*track.album, "张靓颖@音乐");
         assert_eq!(track.album_id.as_deref(), Some("0wMBuefxNY0ilQDjGmikcI"));
         assert_eq!(track.duration, Duration::from_millis(229_800));
-        assert_eq!(track.playcount, Some(12));
+        assert_eq!(track.meta.playcount, Some(12));
         assert!(track.explicit);
         assert_eq!(track.track_number, 6);
         // the server reports a missing disc as 0, and the app counts discs from one
         assert_eq!(track.disc_number, 1);
         assert_eq!(track.genres, vec!["流行·深情"]);
-        assert_eq!(track.languages, vec!["中文"]);
+        assert_eq!(track.meta.languages, vec!["中文"]);
         assert_eq!(track.added_at, Some(1_781_533_651));
     }
 
@@ -552,7 +556,7 @@ mod tests {
 
         let track = track(source, None);
 
-        assert_eq!(track.playcount, None);
+        assert_eq!(track.meta.playcount, None);
         assert!(!track.explicit);
         assert_eq!(track.artist_refs[0].name, "Someone");
         assert_eq!(track.genres, vec!["Rock"]);

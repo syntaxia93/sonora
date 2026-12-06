@@ -8,10 +8,10 @@ use futures::AsyncReadExt as _;
 use futures::channel::oneshot;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Asset, AssetLogger, Bounds, Context, Div, ElementId, Entity, Global,
-    GlobalElementId, Hsla, ImageCache, ImageCacheError, ImageSource, InspectorElementId,
-    Interactivity, LayoutId, ObjectFit, Pixels, Position, RenderImage, Resource, SharedString,
-    SharedUri, Style, StyleRefinement, Styled, Task, Window, div, img, px, svg,
+    AnyElement, App, Asset, AssetLogger, Bounds, Div, ElementId, Entity, Global, GlobalElementId,
+    Hsla, ImageCache, ImageCacheError, ImageSource, InspectorElementId, Interactivity, LayoutId,
+    ObjectFit, Pixels, Position, RenderImage, Resource, SharedString, SharedUri, Style,
+    StyleRefinement, Styled, Task, WeakEntity, Window, div, img, px, svg,
 };
 use image::{
     AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, RgbaImage,
@@ -57,15 +57,13 @@ const SWEEP: Duration = Duration::from_secs(30);
 /// soft, so two cover the current track and a skip back.
 const SOFT_ITEMS: usize = 2;
 const SOFT_SIGMA: f32 = 1.6;
+/// The longest side a softened cover is blurred at. It only stands in, blurred, for a cover
+/// still loading, so a copy this small drawn larger looks the same, and costs a fraction of
+/// a full decode to blur, hold and upload.
+const SOFT_EDGE: u32 = 256;
 const SMALL_BYTES: usize = 64 * 1024;
 const BIG_BYTES: usize = 256 * 1024;
 const MAX_PENDING: usize = 8;
-
-/// How many times a cover whose request failed is asked for again, and how long between the
-/// tries. A dropped link comes back in seconds, and the cache keeps a failed load as a failure,
-/// so the tile it leaves behind stays empty for the rest of the session unless this asks again.
-const RETRY_TRIES: usize = 4;
-const RETRY_FAILED: Duration = Duration::from_secs(2);
 /// How many of the `MAX_PENDING` loads a prefetched cover may take, so a cover on screen always
 /// finds a free one.
 const PREFETCH_PENDING: usize = MAX_PENDING / 2;
@@ -127,48 +125,38 @@ type ArtworkResourceLoader = AssetLogger<ArtworkAssetLoader>;
 /// landed, because the HTTP disk cache makes a second read cheap.
 fn fetch(
     resource: Resource,
+    variant: Option<String>,
     cx: &App,
 ) -> impl std::future::Future<Output = Result<Vec<u8>, ImageCacheError>> + Send + 'static {
     let client = cx.http_client();
     let asset_source = cx.asset_source().clone();
 
-    let executor = cx.background_executor().clone();
     async move {
         match resource {
             Resource::Path(path) => Ok(std::fs::read(path.as_ref())?),
             Resource::Uri(uri) => {
-                let mut tries = 0;
-                loop {
-                    let response = client.get(uri.as_ref(), ().into(), true).await;
-                    let mut response = match response {
-                        Ok(response) => response,
-                        Err(_) if tries < RETRY_TRIES => {
-                            tries += 1;
-                            executor.timer(RETRY_FAILED).await;
-                            continue;
+                let mut response = match variant {
+                    Some(variant) => {
+                        let response = client.get(&variant, ().into(), true).await?;
+                        if response.status().is_success() {
+                            response
+                        } else {
+                            client.get(uri.as_ref(), ().into(), true).await?
                         }
-                        Err(error) => return Err(error.into()),
-                    };
-                    // The asset logger prints errors. A private cover's URL and even the
-                    // server's error page can carry the account's credentials.
-                    let status = response.status();
-                    if !status.is_success() {
-                        return Err(ImageCacheError::Asset(
-                            format!("cover request returned HTTP {status}").into(),
-                        ));
                     }
-                    let mut body = Vec::new();
-                    let read = response.body_mut().read_to_end(&mut body).await;
-                    if let Err(error) = read {
-                        if tries >= RETRY_TRIES {
-                            return Err(error.into());
-                        }
-                        tries += 1;
-                        executor.timer(RETRY_FAILED).await;
-                        continue;
-                    }
-                    return Ok(body);
+                    None => client.get(uri.as_ref(), ().into(), true).await?,
+                };
+                // The asset logger prints errors, and a private cover's address or error page
+                // can carry the account's credentials.
+                let status = response.status();
+                if !status.is_success() {
+                    return Err(ImageCacheError::Asset(
+                        format!("cover request returned HTTP {status}").into(),
+                    ));
                 }
+                let mut body = Vec::new();
+                response.body_mut().read_to_end(&mut body).await?;
+                Ok(body)
             }
             Resource::Embedded(path) => {
                 let Some(data) = asset_source.load(&path)? else {
@@ -199,14 +187,14 @@ impl Asset for ArtworkAssetLoader {
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let svg_renderer = cx.svg_renderer();
-        let resource = match &source.resource {
+        let variant = match &source.resource {
             Resource::Uri(uri) if source.edge > 0 && source.edge & WIDE == 0 => cx
                 .try_global::<ArtworkVariants>()
                 .and_then(|variants| (variants.0)(uri.as_ref(), source.edge))
-                .map_or(source.resource, self::resource),
-            _ => source.resource,
+                .filter(|variant| variant != uri.as_ref()),
+            _ => None,
         };
-        let bytes = fetch(resource, cx);
+        let bytes = fetch(source.resource, variant, cx);
 
         async move {
             let bytes = bytes.await?;
@@ -424,23 +412,175 @@ struct Cached {
     used: Instant,
 }
 
-struct ArtworkCache {
+/// A softened copy of a cover and when it was last drawn.
+struct Soft {
+    image: Arc<RenderImage>,
+    used: Instant,
+}
+
+/// The covers a decoder thread is softening, each under the number of the job that brings it,
+/// so each is softened once and a job a `clear` gave up on never settles a later one.
+#[derive(Default)]
+struct Softening {
+    jobs: HashMap<ArtworkKey, u64>,
+    /// The number the last job started under, which a clear never takes back.
+    last: u64,
+}
+
+impl Softening {
+    /// Starts a job for `key` and returns its number, or `None` while one is already under way.
+    fn start(&mut self, key: &ArtworkKey) -> Option<u64> {
+        if self.jobs.contains_key(key) {
+            return None;
+        }
+        self.last += 1;
+        self.jobs.insert(key.clone(), self.last);
+        Some(self.last)
+    }
+
+    /// Whether `job` is the one `key` still waits for, which it then stops waiting for.
+    fn finish(&mut self, key: &ArtworkKey, job: u64) -> bool {
+        let current = self.jobs.get(key) == Some(&job);
+        if current {
+            self.jobs.remove(key);
+        }
+        current
+    }
+
+    /// Gives up on every job under way, whatever they bring.
+    fn clear(&mut self) {
+        self.jobs.clear();
+    }
+}
+
+/// The decoded covers, with the edges each cover is held at listed apart, so a lookup by
+/// cover alone reads that cover's few entries rather than every one in the cache.
+#[derive(Default)]
+struct Held {
     items: HashMap<ArtworkKey, Cached>,
-    /// Covers taken out of `items` and kept alive until the windows have redrawn once. See
+    edges: HashMap<Resource, Vec<u32>>,
+    bytes: usize,
+}
+
+impl Held {
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    fn contains(&self, key: &ArtworkKey) -> bool {
+        self.items.contains_key(key)
+    }
+
+    /// Whether any decode of `resource` is held, at whatever edge.
+    fn holds_cover(&self, resource: &Resource) -> bool {
+        self.edges.contains_key(resource)
+    }
+
+    fn get_mut(&mut self, key: &ArtworkKey) -> Option<&mut Cached> {
+        self.items.get_mut(key)
+    }
+
+    fn insert(&mut self, key: ArtworkKey, cached: Cached) {
+        self.bytes = self.bytes.saturating_add(cached.bytes);
+        let (resource, edge) = (key.0.clone(), key.1);
+        match self.items.insert(key, cached) {
+            Some(replaced) => self.bytes = self.bytes.saturating_sub(replaced.bytes),
+            None => self.edges.entry(resource).or_default().push(edge),
+        }
+    }
+
+    fn remove(&mut self, key: &ArtworkKey) -> Option<Cached> {
+        let cached = self.items.remove(key)?;
+        self.bytes = self.bytes.saturating_sub(cached.bytes);
+        if let Some(edges) = self.edges.get_mut(&key.0) {
+            edges.retain(|edge| *edge != key.1);
+            if edges.is_empty() {
+                self.edges.remove(&key.0);
+            }
+        }
+        Some(cached)
+    }
+
+    /// Takes every cover out, leaving the cache empty.
+    fn drain(&mut self) -> impl Iterator<Item = (ArtworkKey, Cached)> + '_ {
+        self.edges.clear();
+        self.bytes = 0;
+        self.items.drain()
+    }
+
+    /// The edge of the largest decode of `resource` that loaded and can stand in for one at
+    /// `edge`.
+    fn stand_in(&self, resource: &Resource, edge: u32) -> Option<u32> {
+        self.edges
+            .get(resource)?
+            .iter()
+            .copied()
+            .filter(|held| {
+                near(*held, edge)
+                    && self
+                        .items
+                        .get(&(resource.clone(), *held))
+                        .is_some_and(|cached| cached.value.is_ok())
+            })
+            .max()
+    }
+
+    /// The least recently drawn covers to let go, oldest first, until no more than `items` are
+    /// left and they take no more than `bytes`. The newest one always stays.
+    fn overflow(&self, bytes: usize, items: usize) -> Vec<ArtworkKey> {
+        let mut ages: Vec<(Instant, &ArtworkKey, usize)> = self
+            .items
+            .iter()
+            .map(|(key, cached)| (cached.used, key, cached.bytes))
+            .collect();
+        ages.sort_unstable_by_key(|(used, _, _)| *used);
+        let (mut total, mut left) = (self.bytes, ages.len());
+        let mut stale = Vec::new();
+        for (_, key, size) in ages {
+            if left <= 1 || (total <= bytes && left <= items) {
+                break;
+            }
+            stale.push(key.clone());
+            total = total.saturating_sub(size);
+            left -= 1;
+        }
+        stale
+    }
+
+    fn count(&self, range: impl std::ops::RangeBounds<usize>) -> usize {
+        self.items
+            .values()
+            .filter(|cached| range.contains(&cached.bytes))
+            .count()
+    }
+}
+
+struct ArtworkCache {
+    held: Held,
+    /// Covers taken out of `held` and kept alive until the windows have redrawn once. See
     /// `condemn`.
     condemned: HashMap<ArtworkKey, Cached>,
     /// Frames no longer available for reuse, released after the windows redraw.
     retired: Vec<Arc<RenderImage>>,
     condemned_at: Option<Instant>,
     pending: HashMap<ArtworkKey, Instant>,
-    soft: HashMap<(Resource, u32), Arc<RenderImage>>,
+    soft: HashMap<ArtworkKey, Soft>,
+    softening: Softening,
     /// The palette of every cover decoded this run, kept apart from the frames
     /// so an eviction never costs a button its colour.
     tints: HashMap<Resource, CoverPalette>,
-    bytes: usize,
     /// The size in bytes of the largest window a cover was drawn in, which sets the budget.
     screen: usize,
-    _sweep: Task<()>,
+    /// Whether a timer is set to release the condemned covers, and whether the slower sweep
+    /// runs. Each is set only while it has something to do, so neither wakes an idle app, or one
+    /// closed to the tray.
+    flushing: bool,
+    sweeping: bool,
+    this: WeakEntity<Self>,
 }
 
 struct Installed(Entity<ArtworkCache>);
@@ -448,20 +588,26 @@ struct Installed(Entity<ArtworkCache>);
 impl Global for Installed {}
 
 impl ArtworkCache {
+    fn new(this: WeakEntity<Self>) -> Self {
+        Self {
+            held: Held::default(),
+            condemned: HashMap::new(),
+            retired: Vec::new(),
+            condemned_at: None,
+            pending: HashMap::new(),
+            soft: HashMap::new(),
+            softening: Softening::default(),
+            tints: HashMap::new(),
+            screen: 0,
+            flushing: false,
+            sweeping: false,
+            this,
+        }
+    }
+
     fn entity(cx: &mut App) -> Entity<Self> {
         if cx.try_global::<Installed>().is_none() {
-            let cache = cx.new(|cx| Self {
-                items: HashMap::new(),
-                condemned: HashMap::new(),
-                retired: Vec::new(),
-                condemned_at: None,
-                pending: HashMap::new(),
-                soft: HashMap::new(),
-                tints: HashMap::new(),
-                bytes: 0,
-                screen: 0,
-                _sweep: sweeper(cx),
-            });
+            let cache = cx.new(|cx| Self::new(cx.weak_entity()));
             cx.set_global(Installed(cache));
         }
         cx.global::<Installed>().0.clone()
@@ -482,8 +628,7 @@ impl ArtworkCache {
         let value = decoded.map(|decoded| decoded.image);
         let bytes = value.as_ref().map_or(0, |image| image_bytes(image));
         advance_epoch();
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.items.insert(
+        self.held.insert(
             resource,
             Cached {
                 value,
@@ -493,6 +638,7 @@ impl ArtworkCache {
         );
 
         self.trim(cx);
+        self.arm_sweep(cx);
     }
 
     /// Drops the palettes of covers no longer held, once the map has grown past
@@ -501,16 +647,8 @@ impl ArtworkCache {
         if self.tints.len() < TINT_ITEMS {
             return;
         }
-        let live = &self.items;
-        self.tints
-            .retain(|resource, _| live.keys().any(|key| &key.0 == resource));
-    }
-
-    fn oldest(&self) -> Option<(ArtworkKey, Instant)> {
-        self.items
-            .iter()
-            .min_by_key(|(_, cached)| cached.used)
-            .map(|(resource, cached)| (resource.clone(), cached.used))
+        let held = &self.held;
+        self.tints.retain(|resource, _| held.holds_cover(resource));
     }
 
     /// Takes a cover out of the cache without dropping it. Dropping one frees its tile in
@@ -519,12 +657,67 @@ impl ArtworkCache {
     /// took its tile over. A condemned cover keeps its frames until `flush`, and `load_at`
     /// takes it back the moment anything asks for it again.
     fn condemn(&mut self, resource: &ArtworkKey) {
-        let Some(cached) = self.items.remove(resource) else {
+        let Some(cached) = self.held.remove(resource) else {
             return;
         };
         advance_epoch();
-        self.bytes = self.bytes.saturating_sub(cached.bytes);
         self.condemned.insert(resource.clone(), cached);
+    }
+
+    /// Starts the reprieve of what was just condemned: every window redraws, and whatever none
+    /// of them asks for again before the reprieve runs out is released. The timer runs only
+    /// while something waits on it.
+    fn reprieve(&mut self, cx: &mut App) {
+        self.condemned_at = Some(Instant::now());
+        cx.refresh_windows();
+        if self.flushing {
+            return;
+        }
+        self.flushing = true;
+        let this = self.this.clone();
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(REPRIEVE).await;
+                let waiting = this.update(cx, |this, cx| {
+                    this.flush(cx);
+                    this.flushing = this.condemned_at.is_some();
+                    this.flushing
+                });
+                if !waiting.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Sweeps the cache every `SWEEP` while it holds or waits on anything, and stops once it is
+    /// empty.
+    fn arm_sweep(&mut self, cx: &mut App) {
+        if self.sweeping {
+            return;
+        }
+        self.sweeping = true;
+        let this = self.this.clone();
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(SWEEP).await;
+                let busy = this.update(cx, |this, cx| {
+                    this.sweep(cx);
+                    this.sweeping = this.busy();
+                    this.sweeping
+                });
+                if !busy.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Whether the cache holds or waits on anything a sweep could let go of.
+    fn busy(&self) -> bool {
+        !self.held.is_empty() || !self.pending.is_empty() || !self.soft.is_empty()
     }
 
     /// What the cache trims back to: `CACHE_BYTES`, or one screenful of the largest window and
@@ -540,20 +733,17 @@ impl ArtworkCache {
     /// primitives and everything still on screen asks for its cover again.
     fn trim(&mut self, cx: &mut App) {
         let budget = self.budget();
-        if self.bytes <= budget + budget / 2 && self.items.len() <= CACHE_ITEMS {
+        if self.held.bytes <= budget + budget / 2 && self.held.len() <= CACHE_ITEMS {
             return;
         }
-        let before = self.condemned.len();
-        while self.items.len() > 1 && (self.bytes > budget || self.items.len() > CACHE_ITEMS) {
-            let Some((resource, _)) = self.oldest() else {
-                break;
-            };
-            self.condemn(&resource);
+        let stale = self.held.overflow(budget, CACHE_ITEMS);
+        if stale.is_empty() {
+            return;
         }
-        if self.condemned.len() > before {
-            self.condemned_at = Some(Instant::now());
-            cx.refresh_windows();
+        for resource in &stale {
+            self.condemn(resource);
         }
+        self.reprieve(cx);
     }
 
     /// Drops every cover still condemned once the redraw that `trim` asked for has been and
@@ -562,10 +752,16 @@ impl ArtworkCache {
         if self.condemned_at.is_none_or(|at| at.elapsed() < REPRIEVE) {
             return;
         }
+        self.release(cx);
+    }
+
+    /// Drops every condemned cover now: its frames, its tiles in the GPU atlas and the copy
+    /// the asset cache keeps.
+    fn release(&mut self, cx: &mut App) {
         self.condemned_at = None;
         for (resource, cached) in std::mem::take(&mut self.condemned) {
             cx.remove_asset::<ArtworkResourceLoader>(&ArtworkSource {
-                resource: resource.0.clone(),
+                resource: resource.0,
                 edge: resource.1,
             });
             if let Ok(image) = cached.value {
@@ -577,13 +773,32 @@ impl ArtworkCache {
         }
     }
 
-    fn prepared(&self, resource: &Resource, edge: u32, soft: bool) -> Option<Arc<RenderImage>> {
-        match soft {
-            true => self.soft.get(&(resource.clone(), edge)).cloned(),
-            false => None,
+    /// Lets go of every decoded cover and softened copy at once, keeping only the palettes, for
+    /// an app with no window left to draw them in. Nothing is left to replay a frame, so
+    /// nothing needs a reprieve.
+    fn clear(&mut self, cx: &mut App) {
+        for (resource, edge) in std::mem::take(&mut self.pending).into_keys() {
+            cx.remove_asset::<ArtworkResourceLoader>(&ArtworkSource { resource, edge });
         }
+        self.condemned.extend(self.held.drain());
+        self.retired
+            .extend(self.soft.drain().map(|(_, soft)| soft.image));
+        self.softening.clear();
+        advance_epoch();
+        self.release(cx);
     }
 
+    /// The softened copy of the cover at `resource` and `edge`, once one is made.
+    fn prepared(&mut self, resource: &Resource, edge: u32, soft: bool) -> Option<Arc<RenderImage>> {
+        if !soft {
+            return None;
+        }
+        let soft = self.soft.get_mut(&(resource.clone(), edge))?;
+        soft.used = Instant::now();
+        Some(soft.image.clone())
+    }
+
+    /// Returns the image to draw, or none while a decoder thread prepares its softened copy.
     fn prepare(
         &mut self,
         resource: &Resource,
@@ -591,30 +806,55 @@ impl ArtworkCache {
         soft: bool,
         image: Arc<RenderImage>,
         cx: &mut App,
-    ) -> Arc<RenderImage> {
+    ) -> Option<Arc<RenderImage>> {
         if !soft {
-            return image;
+            return Some(image);
         }
-
         let key = (resource.clone(), edge);
-        if let Some(found) = self.soft.get(&key) {
-            return found.clone();
+        let job = self.softening.start(&key)?;
+        let sharp = image.clone();
+        let softening = on_decoder(move || blurred(&image));
+        let this = self.this.clone();
+        cx.spawn(async move |cx| {
+            let softened = softening.await.flatten().unwrap_or(sharp);
+            this.update(cx, |this, cx| this.softened(key, job, softened, cx))
+                .ok();
+        })
+        .detach();
+        None
+    }
+
+    /// Stores the softened copy, or the sharp cover when the blur failed, and redraws if the
+    /// cache still expects it from this `job`.
+    fn softened(&mut self, key: ArtworkKey, job: u64, image: Arc<RenderImage>, cx: &mut App) {
+        if !self.softening.finish(&key, job) {
+            return;
         }
-        if self.soft.len() >= SOFT_ITEMS {
-            self.retired
-                .extend(self.soft.drain().map(|(_, image)| image));
-            self.condemned_at = Some(Instant::now());
-            cx.refresh_windows();
+        advance_epoch();
+        match self.soft.len() >= SOFT_ITEMS {
+            true => {
+                self.retired
+                    .extend(self.soft.drain().map(|(_, soft)| soft.image));
+                self.reprieve(cx);
+            }
+            false => cx.refresh_windows(),
         }
-        let Some(softened) = blurred(&image) else {
-            return image;
-        };
-        self.soft.insert(key, softened.clone());
-        softened
+        self.soft.insert(
+            key,
+            Soft {
+                image,
+                used: Instant::now(),
+            },
+        );
+        self.arm_sweep(cx);
     }
 
     fn sweep(&mut self, cx: &mut App) {
-        let held = self.items.len();
+        if cx.windows().is_empty() {
+            self.clear(cx);
+            return;
+        }
+        let held = self.held.len();
         let abandoned: Vec<ArtworkKey> = self
             .pending
             .iter()
@@ -631,6 +871,7 @@ impl ArtworkCache {
         }
 
         let mut ages: Vec<(ArtworkKey, Instant, usize)> = self
+            .held
             .items
             .iter()
             .map(|(resource, cached)| (resource.clone(), cached.used, cached.bytes))
@@ -643,7 +884,7 @@ impl ArtworkCache {
             .count();
         let protected = ages.len().saturating_sub(KEEP_ITEMS);
         let budget = self.budget();
-        let mut bytes = self.bytes;
+        let mut bytes = self.held.bytes;
         let mut stale = Vec::new();
 
         for (index, (resource, used, size)) in ages.iter().enumerate() {
@@ -660,56 +901,35 @@ impl ArtworkCache {
         for resource in &stale {
             self.condemn(resource);
         }
-        if !stale.is_empty() {
-            self.condemned_at = Some(Instant::now());
-            cx.refresh_windows();
+        let faded: Vec<ArtworkKey> = self
+            .soft
+            .iter()
+            .filter(|(_, soft)| soft.used.elapsed() > IDLE)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &faded {
+            if let Some(soft) = self.soft.remove(key) {
+                self.retired.push(soft.image);
+            }
+        }
+        if !stale.is_empty() || !faded.is_empty() {
+            self.reprieve(cx);
         }
 
-        let tiny = self.count(..SMALL_BYTES);
-        let small = self.count(SMALL_BYTES..BIG_BYTES);
-        let big = self.count(BIG_BYTES..);
+        let tiny = self.held.count(..SMALL_BYTES);
+        let small = self.held.count(SMALL_BYTES..BIG_BYTES);
+        let big = self.held.count(BIG_BYTES..);
 
         log::debug!(
-            "artwork: {} held / {} KiB, dropped {}, idle {idle}, abandoned {}, waiting {}, sizes {tiny}/{small}/{big}",
-            self.items.len(),
-            self.bytes / 1024,
-            held - self.items.len(),
+            "artwork: {} held / {} KiB, dropped {}, idle {idle}, abandoned {}, waiting {}, soft {}, sizes {tiny}/{small}/{big}",
+            self.held.len(),
+            self.held.bytes / 1024,
+            held - self.held.len(),
             abandoned.len(),
-            self.pending.len()
+            self.pending.len(),
+            self.soft.len()
         );
     }
-
-    fn count(&self, range: impl std::ops::RangeBounds<usize>) -> usize {
-        self.items
-            .values()
-            .filter(|cached| range.contains(&cached.bytes))
-            .count()
-    }
-}
-
-/// Releases condemned covers as their reprieve runs out and sweeps the cache on its own
-/// slower clock. The two share one timer because a tick that finds nothing to release costs
-/// a look at an empty map.
-fn sweeper(cx: &mut Context<ArtworkCache>) -> Task<()> {
-    cx.spawn(async move |this, cx| {
-        let mut swept = Instant::now();
-        loop {
-            cx.background_executor().timer(REPRIEVE).await;
-            let due = swept.elapsed() >= SWEEP;
-            let alive = this.update(cx, |this, cx| {
-                this.flush(cx);
-                if due {
-                    this.sweep(cx);
-                }
-            });
-            if alive.is_err() {
-                return;
-            }
-            if due {
-                swept = Instant::now();
-            }
-        }
-    })
 }
 
 impl ImageCache for ArtworkCache {
@@ -747,7 +967,7 @@ impl ArtworkCache {
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         let key = (resource.clone(), edge);
-        if let Some(cached) = self.items.get_mut(&key) {
+        if let Some(cached) = self.held.get_mut(&key) {
             cached.used = Instant::now();
             return Some(cached.value.clone());
         }
@@ -755,8 +975,7 @@ impl ArtworkCache {
         if let Some(mut cached) = self.condemned.remove(&key) {
             cached.used = Instant::now();
             let value = cached.value.clone();
-            self.bytes = self.bytes.saturating_add(cached.bytes);
-            self.items.insert(key, cached);
+            self.held.insert(key, cached);
             return Some(value);
         }
         let viewport = window.viewport_size();
@@ -782,6 +1001,7 @@ impl ArtworkCache {
         };
         let Some(value) = window.use_asset::<ArtworkResourceLoader>(&source, cx) else {
             self.pending.insert(key, Instant::now());
+            self.arm_sweep(cx);
             return None;
         };
 
@@ -795,14 +1015,21 @@ impl ArtworkCache {
     /// which draws the placeholder, and a stand-in at a nearby edge.
     fn holds(&self, resource: &Resource, edge: u32, soft: bool) -> bool {
         let key = (resource.clone(), edge);
-        if self.items.contains_key(&key) || self.condemned.contains_key(&key) {
-            return true;
-        }
         match soft {
-            true => self.soft.contains_key(&key),
-            false => self.items.iter().any(|((held, size), cached)| {
-                held == resource && near(*size, edge) && cached.value.is_ok()
-            }),
+            true => {
+                self.soft.contains_key(&key)
+                    || self
+                        .held
+                        .items
+                        .get(&key)
+                        .or_else(|| self.condemned.get(&key))
+                        .is_some_and(|cached| cached.value.is_err())
+            }
+            false => {
+                self.held.contains(&key)
+                    || self.condemned.contains_key(&key)
+                    || self.held.stand_in(resource, edge).is_some()
+            }
         }
     }
 
@@ -810,18 +1037,15 @@ impl ArtworkCache {
     /// draw while the one at `edge` loads. A resize that moves a cover to the next edge step
     /// keeps it on screen instead of flashing the skeleton.
     fn stand_in(&mut self, resource: &Resource, edge: u32) -> Option<Arc<RenderImage>> {
-        let (_, cached) = self
-            .items
-            .iter_mut()
-            .filter(|((held, size), cached)| {
-                held == resource && near(*size, edge) && cached.value.is_ok()
-            })
-            .max_by_key(|((_, size), _)| *size)?;
+        let held = self.held.stand_in(resource, edge)?;
+        let cached = self.held.get_mut(&(resource.clone(), held))?;
         cached.used = Instant::now();
         cached.value.clone().ok()
     }
 }
 
+/// A softened copy of every frame of `image`, scaled down to `SOFT_EDGE` before it is blurred.
+/// Runs on a decoder thread.
 fn blurred(image: &RenderImage) -> Option<Arc<RenderImage>> {
     let frames: Vec<Frame> = (0..image.frame_count())
         .filter_map(|index| {
@@ -832,7 +1056,7 @@ fn blurred(image: &RenderImage) -> Option<Arc<RenderImage>> {
             let whole = RgbaImage::from_raw(width, height, bytes)?;
 
             Some(Frame::from_parts(
-                imageops::fast_blur(&whole, SOFT_SIGMA),
+                imageops::fast_blur(&shrunk(whole, SOFT_EDGE), SOFT_SIGMA),
                 0,
                 0,
                 image.delay(index),
@@ -840,11 +1064,29 @@ fn blurred(image: &RenderImage) -> Option<Arc<RenderImage>> {
         })
         .collect();
     if frames.len() != image.frame_count() {
-        log::warn!("artwork: cannot soften an image");
         return None;
     }
 
     Some(Arc::new(RenderImage::new(frames)))
+}
+
+/// `image` scaled down to fit `edge` on its longer side, or as it is when it already fits.
+fn shrunk(image: RgbaImage, edge: u32) -> RgbaImage {
+    let (width, height) = image.dimensions();
+    let longer = width.max(height);
+    if longer <= edge {
+        return image;
+    }
+    let fit = |side: u32| ((u64::from(side) * u64::from(edge)) / u64::from(longer)).max(1) as u32;
+    let whole = [0, 0, width, height];
+    scaled(
+        DynamicImage::ImageRgba8(image),
+        whole,
+        fit(width),
+        fit(height),
+        FilterType::Bilinear,
+    )
+    .into_rgba8()
 }
 
 /// The edge a cover drawn at `size` is decoded at: its physical size rounded up to the next
@@ -903,42 +1145,50 @@ pub(crate) fn sample_palette(url: SharedString, cx: &mut App) -> Task<CoverPalet
 pub fn artwork_usage(cx: &App) -> Option<(usize, usize)> {
     let installed = cx.try_global::<Installed>()?;
     let cache = installed.0.read(cx);
-    let soft_bytes: usize = cache.soft.values().map(|image| image_bytes(image)).sum();
+    let soft_bytes: usize = cache
+        .soft
+        .values()
+        .map(|soft| image_bytes(&soft.image))
+        .sum();
     Some((
-        cache.items.len() + cache.soft.len(),
-        cache.bytes + soft_bytes,
+        cache.held.len() + cache.soft.len(),
+        cache.held.bytes + soft_bytes,
     ))
 }
 
-/// Asks for every cover that failed to arrive again, and draws every window so the tiles that
-/// were left blank go back to the server now rather than when the cache gets round to it. This
-/// is what a reconnect goes through: those tiles are blank already, so asking again costs
-/// nothing but the requests.
+/// Drops every decoded cover with its tiles in the GPU atlas, and every softened copy, keeping
+/// only the cover palettes. For when the last window closes and Sonora stays in the tray: the
+/// covers decode again from the disk cache when a window opens.
+pub fn clear_artwork_cache(cx: &mut App) {
+    let Some(installed) = cx.try_global::<Installed>() else {
+        return;
+    };
+    let cache = installed.0.clone();
+    cache.update(cx, |cache, cx| cache.clear(cx));
+}
+
+/// Retries covers that failed to arrive after a network reconnection, then redraws the tiles
+/// that were left blank.
 pub fn retry_failed(cx: &mut App) {
     ask_again(cx, false);
 }
 
-/// Asks for every cover again, the ones already drawn included. This is what a page asking its
-/// source for everything again goes through: the covers that failed while the connection was
-/// down and the ones the server has replaced behind the cache since they were drawn, which the
-/// HTTP cache's own revalidation turns into a handful of requests answered `not modified`.
-/// Dropping a cover that is on screen leaves its tile to be drawn again a moment later, so it
-/// belongs to a control the user asked for and not to a reconnect happening underneath them.
+/// Reloads every decoded cover and palette after a page refresh, including failed or pending
+/// loads. The HTTP cache revalidates stored bytes before replacing them.
 pub fn reload_artwork(cx: &mut App) {
     ask_again(cx, true);
 }
 
-/// Asks for every cover the cache has, or for the ones that failed when `everything` is false,
-/// and draws every window: a tile is otherwise painted from the primitives its view recorded on
-/// the frame before, which is what kept a dropped cover or a replaced one on screen.
+/// Invalidates requested covers while keeping their atlas tiles alive until cached views have
+/// redrawn. Reconnection only clears failures, while a manual refresh also clears prepared art.
 fn ask_again(cx: &mut App, everything: bool) {
     let Some(installed) = cx.try_global::<Installed>() else {
         return;
     };
     let cache = installed.0.clone();
-
     cache.update(cx, |cache, cx| {
         let mut asked: Vec<ArtworkKey> = cache
+            .held
             .items
             .iter()
             .chain(&cache.condemned)
@@ -948,20 +1198,18 @@ fn ask_again(cx: &mut App, everything: bool) {
         if everything {
             asked.extend(std::mem::take(&mut cache.pending).into_keys());
             cache.tints.clear();
+            cache.softening.clear();
             cache
                 .retired
-                .extend(cache.soft.drain().map(|(_, image)| image));
+                .extend(cache.soft.drain().map(|(_, soft)| soft.image));
         } else if asked.is_empty() {
             return;
         }
-        // A new request must not reclaim the old decode, but a cached view can still draw its
-        // atlas tile until the refresh. Keep those frames alive through the usual reprieve.
         for key in asked {
-            if let Some(cached) = cache.items.remove(&key) {
-                cache.bytes = cache.bytes.saturating_sub(cached.bytes);
-                if let Ok(image) = cached.value {
-                    cache.retired.push(image);
-                }
+            if let Some(cached) = cache.held.remove(&key)
+                && let Ok(image) = cached.value
+            {
+                cache.retired.push(image);
             }
             if let Some(cached) = cache.condemned.remove(&key)
                 && let Ok(image) = cached.value
@@ -973,9 +1221,8 @@ fn ask_again(cx: &mut App, everything: bool) {
                 edge: key.1,
             });
         }
-        cache.condemned_at = Some(Instant::now());
         advance_epoch();
-        cx.refresh_windows();
+        cache.reprieve(cx);
     });
 }
 
@@ -1113,6 +1360,11 @@ impl Avatar {
 
     pub fn size(mut self, size: Pixels) -> Self {
         self.art = self.art.size(size);
+        self
+    }
+
+    pub fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
+        self.art = self.art.fallback(icon);
         self
     }
 }
@@ -1333,12 +1585,14 @@ impl RenderOnce for Artwork {
                                     .map(Ok),
                             };
                         };
-                        let loaded = loaded.map(|image| {
-                            cache.update(cx, |cache, cx| {
-                                cache.prepare(&resource, edge, soft, image, cx)
-                            })
-                        });
-                        Some(loaded)
+                        match loaded {
+                            Ok(image) => cache
+                                .update(cx, |cache, cx| {
+                                    cache.prepare(&resource, edge, soft, image, cx)
+                                })
+                                .map(Ok),
+                            Err(error) => Some(Err(error)),
+                        }
                     }
                 }));
                 refined(
@@ -1415,6 +1669,23 @@ fn blank(
 mod tests {
     use super::*;
     use image::{Delay, Rgba, codecs::gif::GifEncoder};
+
+    /// A blur the cache gave up on in a clear, landing after a new one for the same cover
+    /// started, neither stores its copy nor takes the new job's place.
+    #[test]
+    fn a_blur_given_up_in_a_clear_leaves_the_next_one_alone() {
+        let key: ArtworkKey = (Resource::Path(Arc::from(Path::new("/cover.png"))), 64);
+        let mut softening = Softening::default();
+        let given_up = softening.start(&key).unwrap();
+        assert_eq!(softening.start(&key), None);
+
+        softening.clear();
+        let current = softening.start(&key).unwrap();
+        assert!(!softening.finish(&key, given_up));
+        assert_eq!(softening.start(&key), None);
+        assert!(softening.finish(&key, current));
+        assert!(softening.start(&key).is_some());
+    }
 
     #[test]
     fn artwork_loader_targets_the_requested_edge() {

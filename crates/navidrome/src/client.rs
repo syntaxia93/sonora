@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use engine::Loudness;
+use music::features::{PlaylistVisibility, Radio, SmartPlaylists};
 use music::smart::{NAVIDROME_SMART, navidrome_version};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, CoverSize, Genre, GenreDetail,
@@ -672,6 +673,7 @@ impl MusicApi for NavidromeClient {
             followers: None,
             top_tracks,
             albums,
+            upcoming_release: None,
         })
     }
 
@@ -757,6 +759,7 @@ impl MusicApi for NavidromeClient {
     async fn report(&self, track_id: &str, report: Report, position: Duration) -> Result<()> {
         let state = match report {
             Report::Playing => "playing",
+            Report::Progress => return Ok(()),
             Report::Paused => "paused",
             Report::Stopped => "stopped",
         };
@@ -811,45 +814,6 @@ impl MusicApi for NavidromeClient {
         Ok(made.id)
     }
 
-    /// Reads the same rule model as Subsonic through the native client's existing session.
-    async fn smart_playlist(&self, playlist_id: &str) -> Result<SmartPlaylist> {
-        let path = format!("/api/playlist/{}", escape::component(playlist_id));
-        let value: Value = self.item(&path).await?;
-        SmartPlaylist::from_wire(&value, &self.inner.username)
-    }
-
-    /// Creates rules through the native session, preserving expressions the editor cannot show.
-    async fn create_smart_playlist(&self, name: &str, rules: &SmartRules) -> Result<String> {
-        rules.validate()?;
-        let body = serde_json::json!({ "name": name, "rules": rules.to_wire() });
-        let answer = self
-            .request(reqwest::Method::POST, "/api/playlist", Some(&body))
-            .await
-            .context("cannot create the smart playlist")?;
-        let value: Value = self.read(answer).await?;
-        value["id"]
-            .as_str()
-            .map(str::to_owned)
-            .context("navidrome answered no id for the new playlist")
-    }
-
-    /// Sends only changed fields, so unedited rules and file sync settings remain on the server.
-    async fn update_smart_playlist(
-        &self,
-        playlist_id: &str,
-        update: SmartPlaylistUpdate,
-    ) -> Result<SmartPlaylist> {
-        update.validate()?;
-        let path = format!("/api/playlist/{}", escape::component(playlist_id));
-        let body = update.to_wire();
-        let answer = self
-            .request(reqwest::Method::PUT, &path, Some(&body))
-            .await
-            .context("cannot save the smart playlist")?;
-        let value: Value = self.read(answer).await?;
-        SmartPlaylist::from_wire(&value, &self.inner.username)
-    }
-
     async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<()> {
         self.change_playlist(playlist_id, |playlist| {
             playlist["name"] = Value::from(name);
@@ -874,14 +838,6 @@ impl MusicApi for NavidromeClient {
 
     async fn add_playlist_to_library(&self, _playlist_id: &str) -> Result<()> {
         Ok(())
-    }
-
-    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
-        self.change_playlist(playlist_id, move |playlist| {
-            playlist["public"] = Value::from(public);
-        })
-        .await
-        .context("cannot change the playlist visibility")
     }
 
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
@@ -983,7 +939,11 @@ impl MusicApi for NavidromeClient {
         let (album, mut tracks) =
             tokio::try_join!(self.album_header(album_id), self.album_tracks(album_id))?;
         album.date_tracks(&mut tracks);
-        Ok(AlbumDetail { album, tracks })
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
     async fn song_album(&self, album_id: &str) -> Result<Option<Album>> {
@@ -1060,28 +1020,6 @@ impl MusicApi for NavidromeClient {
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
         let tracks = self.playlist_tracks(playlist_id).await?;
         Ok(distinct_covers(&tracks, wanted))
-    }
-
-    /// The station a track seeds. The native api has no route that lists what sounds like a
-    /// track, so the station is the rest of the artist's library shuffled, which is the closest
-    /// the server can answer; a track with no artist seeds the whole library, since a filter
-    /// with nothing in it is ignored.
-    async fn track_radio(
-        &self,
-        track_id: &str,
-        _from: Option<&str>,
-    ) -> Result<(Vec<Track>, Option<String>)> {
-        let seed = self.song_source(track_id).await?;
-        let artist = escape::component(&seed.artist_id);
-        let sort = format!("/api/song?artist_id={artist}&_sort=random");
-        let query = format!("{sort}&_start=0&_end={RADIO_COUNT}");
-        let rows: Vec<wire::Song> = self
-            .item(&query)
-            .await
-            .context("cannot load a radio station")?;
-        let mut tracks: Vec<Track> = rows.into_iter().map(|row| self.song(row)).collect();
-        tracks.retain(|track| track.id.as_deref() != Some(track_id));
-        Ok((tracks, None))
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -1203,6 +1141,84 @@ impl MusicApi for NavidromeClient {
             .into_iter()
             .next()
             .and_then(|row| self.album_cover(&row)))
+    }
+}
+
+#[async_trait]
+impl SmartPlaylists for NavidromeClient {
+    /// Reads the same rule model as Subsonic through the native client's existing session.
+    async fn smart_playlist(&self, playlist_id: &str) -> Result<SmartPlaylist> {
+        let path = format!("/api/playlist/{}", escape::component(playlist_id));
+        let value: Value = self.item(&path).await?;
+        SmartPlaylist::from_wire(&value, &self.inner.username)
+    }
+
+    /// Creates rules through the native session, preserving expressions the editor cannot show.
+    async fn create_smart_playlist(&self, name: &str, rules: &SmartRules) -> Result<String> {
+        rules.validate()?;
+        let body = serde_json::json!({ "name": name, "rules": rules.to_wire() });
+        let answer = self
+            .request(reqwest::Method::POST, "/api/playlist", Some(&body))
+            .await
+            .context("cannot create the smart playlist")?;
+        let value: Value = self.read(answer).await?;
+        value["id"]
+            .as_str()
+            .map(str::to_owned)
+            .context("navidrome answered no id for the new playlist")
+    }
+
+    /// Sends only changed fields, so unedited rules and file sync settings remain on the server.
+    async fn update_smart_playlist(
+        &self,
+        playlist_id: &str,
+        update: SmartPlaylistUpdate,
+    ) -> Result<SmartPlaylist> {
+        update.validate()?;
+        let path = format!("/api/playlist/{}", escape::component(playlist_id));
+        let body = update.to_wire();
+        let answer = self
+            .request(reqwest::Method::PUT, &path, Some(&body))
+            .await
+            .context("cannot save the smart playlist")?;
+        let value: Value = self.read(answer).await?;
+        SmartPlaylist::from_wire(&value, &self.inner.username)
+    }
+}
+
+#[async_trait]
+impl PlaylistVisibility for NavidromeClient {
+    async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
+        self.change_playlist(playlist_id, move |playlist| {
+            playlist["public"] = Value::from(public);
+        })
+        .await
+        .context("cannot change the playlist visibility")
+    }
+}
+
+#[async_trait]
+impl Radio for NavidromeClient {
+    /// The station a track seeds. The native api has no route that lists what sounds like a
+    /// track, so the station is the rest of the artist's library shuffled, which is the closest
+    /// the server can answer; a track with no artist seeds the whole library, since a filter
+    /// with nothing in it is ignored.
+    async fn track_radio(
+        &self,
+        track_id: &str,
+        _from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)> {
+        let seed = self.song_source(track_id).await?;
+        let artist = escape::component(&seed.artist_id);
+        let sort = format!("/api/song?artist_id={artist}&_sort=random");
+        let query = format!("{sort}&_start=0&_end={RADIO_COUNT}");
+        let rows: Vec<wire::Song> = self
+            .item(&query)
+            .await
+            .context("cannot load a radio station")?;
+        let mut tracks: Vec<Track> = rows.into_iter().map(|row| self.song(row)).collect();
+        tracks.retain(|track| !track.has_id(track_id));
+        Ok((tracks, None))
     }
 }
 

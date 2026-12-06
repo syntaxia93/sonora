@@ -23,6 +23,7 @@ const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 /// The source of the build this copy of Sonora is, which the GPL asks this page to offer.
 const SOURCE_URL: &str = "https://github.com/syntaxia93/sonora";
 const CONTRIBUTORS_URL: &str = "https://github.com/sonorahq/sonora/graphs/contributors";
+const AI_URL: &str = "https://sonorahq.org/docs/ai";
 /// How many faces stand for the contributors outside the team.
 const FACES: usize = 6;
 /// How large a face in the stack of other contributors draws, as a share of a list thumbnail.
@@ -328,7 +329,7 @@ impl SettingsView {
                             .truncate()
                             .text_size(theme.text(Text::Small))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(member.login),
+                            .child(ui::ClippedText::new("login", member.login)),
                     )
                     .glowed(theme.secondary_hover)
             }));
@@ -343,7 +344,18 @@ impl SettingsView {
                 .child(members)
                 .when_some(others, |body, others| {
                     body.child(div().flex().justify_center().child(others))
-                }),
+                })
+                .child(
+                    div().flex().justify_center().child(
+                        Button::new("settings-ai")
+                            .ghost()
+                            .small()
+                            .tint(theme.muted_foreground)
+                            .label(t!("settings-ai"))
+                            .trailing("icons/external-link.svg")
+                            .on_click(|_, _, cx| Confirm::website(AI_URL, cx)),
+                    ),
+                ),
             window,
             cx,
         )

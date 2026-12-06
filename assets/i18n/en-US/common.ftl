@@ -55,6 +55,7 @@ runtime-hours = { $hours }h { $minutes }m
 
 # navigation
 nav-history = Recents
+nav-releases = New Releases
 nav-home = Home
 nav-search = Search
 nav-library = Your Library
@@ -62,7 +63,6 @@ sidebar-library = Library
 nav-settings = Settings
 account-manage = Manage accounts
 account-label-numbered = { $label } ({ $number })
-account-service-server = { $service } · { $server }
 nav-songs = Songs
 nav-albums = Albums
 nav-playlists = Playlists
@@ -139,6 +139,7 @@ column-album = Album
 column-genre = Genre
 column-date-added = Date added
 column-date-liked = Date liked
+column-random = Random
 column-added-by = Added by
 column-modified = Modified
 column-length = Length
@@ -216,6 +217,11 @@ count-songs =
         [one] { $count } song
        *[other] { $count } songs
     }
+count-releases =
+    { $count ->
+        [one] { $count } release
+       *[other] { $count } releases
+    }
 count-tracks =
     { $count ->
         [one] { $count } track
@@ -258,3 +264,4 @@ nav-return-top = Back to top
 
 # power
 wake-reason = Music is playing
+autostart-reason = Open Sonora when you log in

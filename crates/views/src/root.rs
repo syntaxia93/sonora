@@ -6,6 +6,7 @@ use input::{
     OpenSettings, Refresh, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
     ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
 };
+use music::features::Playcounts;
 use router::{Destination, NavigationEvent, back, forward, navigate};
 use state::{
     ArtistDetail, Detail, GenreDetails, Genres, HistoryState, Home, Io, Library, LibraryState,
@@ -43,7 +44,7 @@ use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
     Adaptive, ArtistView, DetailView, EqualizerView, FullscreenView, GenreView, HistoryView,
-    HomeView, LibraryView, LoginView, SettingsView, SongView, UserView,
+    HomeView, LibraryView, LoginView, ReleasesView, SettingsView, SongView, UserView,
 };
 
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
@@ -58,6 +59,7 @@ const TOAST_LAYER: usize = 1;
 struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
+    releases: Entity<ReleasesView>,
     library: Entity<LibraryView>,
     radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
@@ -288,15 +290,24 @@ impl Root {
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
+        let releases = Sonora::global(cx).releases.clone();
+        let releases = cx.new(|cx| ReleasesView::new(releases, playback.clone(), cx));
         let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
 
-        let queries = cx.new(|cx| {
-            Search::new(session.clone(), library.clone(), io.clone(), cx).with_column_previews()
-        });
-        let suggestions =
-            cx.new(|cx| Search::new(session.clone(), library.clone(), io.clone(), cx));
+        let stations = Sonora::global(cx).radio_stations.clone();
+        let searcher = |cx: &mut Context<Search>| {
+            Search::new(
+                session.clone(),
+                library.clone(),
+                stations.clone(),
+                io.clone(),
+                cx,
+            )
+        };
+        let queries = cx.new(|cx| searcher(cx).with_column_previews());
+        let suggestions = cx.new(searcher);
         // The quick search asks on its own, so typing in it leaves the search screen as it was.
-        let quick = cx.new(|cx| Search::new(session.clone(), library.clone(), io.clone(), cx));
+        let quick = cx.new(searcher);
         let powerbar = Powerbar::entity(quick, playback.clone(), cx);
         cx.subscribe(&powerbar, |this, _, event, cx| match event {
             PowerbarEvent::Search(query) => this.search_for(query, cx),
@@ -441,6 +452,7 @@ impl Root {
             screens: Screens {
                 home,
                 history,
+                releases,
                 library: library_view,
                 radio,
                 artist: None,
@@ -519,7 +531,11 @@ impl Root {
         if let (Some(view), Some(detail)) = (&self.screens.album, &self.screens.album_detail) {
             return (view.clone(), detail.clone());
         }
-        let playcounts = self.session.read(cx).capabilities().playcounts;
+        let playcounts = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .has::<Playcounts>();
         let detail = cx.new(|cx| {
             Detail::new(
                 self.session.clone(),
@@ -772,6 +788,10 @@ impl Root {
                 let history = Sonora::global(cx).history.clone();
                 Box::new(move |cx| matches!(history.read(cx).state(), HistoryState::Loading))
             }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                Box::new(move |cx| releases.read(cx).is_loading())
+            }
             Destination::Radio => {
                 let radio = self.screens.radio.clone();
                 Box::new(move |cx| radio.read(cx).is_loading(cx))
@@ -822,11 +842,20 @@ impl Root {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.reload(cx));
             }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                releases.update(cx, |releases, cx| releases.reload(cx));
+            }
             Destination::Radio => self.screens.radio.update(cx, |radio, cx| radio.reload(cx)),
-            Destination::Library(_) => library.update(cx, |library, cx| {
-                library.reload(Shelf::Streaming, cx);
-                library.reload(Shelf::Local, cx);
-            }),
+            Destination::Library(_) => {
+                library.update(cx, |library, cx| {
+                    library.reload(Shelf::Streaming, cx);
+                    library.reload(Shelf::Local, cx);
+                });
+                self.screens
+                    .library
+                    .update(cx, |view, cx| view.reshuffle(cx));
+            }
             Destination::Album(id) => {
                 if let Some(detail) = self.screens.album_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
@@ -1056,6 +1085,9 @@ impl Root {
             self.shells
                 .fullscreen
                 .update(cx, |fullscreen, cx| fullscreen.set_shown(opening, cx));
+            if opening {
+                self.ambient.update(cx, |ambient, _| ambient.enter());
+            }
         }
         // Leaving settings is what clears the note about the last scan, so every move tells it.
         let settings = destination.in_settings();
@@ -1093,6 +1125,11 @@ impl Root {
                 history.update(cx, |history, cx| history.refresh(cx));
                 toolbar = Some(history.read(cx).toolbar());
                 history.into()
+            }
+            Destination::Releases => {
+                let releases = self.screens.releases.clone();
+                releases.update(cx, |releases, cx| releases.refresh(cx));
+                releases.into()
             }
             Destination::Radio => {
                 let radio = self.screens.radio.clone();
@@ -1157,6 +1194,12 @@ impl Root {
             }
         };
 
+        if let Some(toolbar) = toolbar
+            .as_ref()
+            .filter(|toolbar| self.toolbar.as_ref() != Some(toolbar))
+        {
+            toolbar.update(cx, |toolbar, cx| toolbar.rest(cx));
+        }
         self.toolbar = toolbar;
 
         self.shells.workspace.update(cx, |workspace, cx| {

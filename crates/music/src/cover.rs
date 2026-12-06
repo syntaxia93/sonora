@@ -1,4 +1,5 @@
-//! Handles cover art received from a provider or picked for a playlist.
+//! Handles provider cover art, prepares playlist pictures, and picks the size a cover server
+//! is asked for when a cover is drawn small.
 
 use std::fmt;
 use std::io::{Cursor, Read as _};
@@ -17,6 +18,11 @@ const MAX_SOURCE: u64 = 40 * 1024 * 1024;
 const SNIFF: u64 = 64;
 /// The JPEG qualities tried in turn until the cover fits a provider's byte limit.
 const QUALITIES: [u8; 6] = [90, 82, 74, 66, 58, 50];
+/// The sides a cover server that scales to any size is asked for. Each is at most half again the
+/// one before, so a thumbnail is never fetched more than half again as large as it is decoded,
+/// and the server and the disk cache keep a handful of copies of each cover rather than one per
+/// size it was ever drawn at.
+const THUMBNAIL_SIDES: [u32; 10] = [64, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048];
 
 /// Whether a Subsonic cover endpoint returned a temporary picture while resolving its art.
 /// Other endpoints can serve real pictures with the same cache headers.
@@ -134,6 +140,22 @@ pub fn square_jpeg(source: &[u8], limits: CoverLimits) -> Result<Vec<u8>> {
         }
     }
     bail!("the cover does not fit in {} bytes", limits.bytes)
+}
+
+/// The side to ask a cover server for so a cover decoded at `edge` pixels stays sharp: the
+/// smallest of the thumbnail sides at or above `edge`. `None` when that is no smaller than the
+/// `current` side the url already asks for, since a thumbnail is only ever a smaller copy.
+pub fn thumbnail_side(edge: u32, current: u32) -> Option<u32> {
+    THUMBNAIL_SIDES
+        .into_iter()
+        .find(|side| *side >= edge)
+        .filter(|side| *side < current)
+}
+
+/// [`thumbnail_side`] for a server that fits the picture inside the square it is asked for
+/// rather than filling it, so a picture up to 3:2 still covers `edge` on its shorter side.
+pub fn fitted_thumbnail_side(edge: u32, current: u32) -> Option<u32> {
+    thumbnail_side(edge.saturating_add(edge / 2), current)
 }
 
 fn squared(image: DynamicImage, side: u32) -> DynamicImage {

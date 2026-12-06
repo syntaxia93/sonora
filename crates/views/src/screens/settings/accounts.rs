@@ -5,15 +5,15 @@ use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, Hsla, Pixels,
-    SharedString, StyledText, WeakEntity, Window, div, px, relative, svg,
+    SharedString, WeakEntity, Window, div, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
 use router::{Destination, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Checkbox, HoverFade, Initials, LEADING, MenuItem, Modal,
-    Perch, Picker, Radio, Room, Skeleton, Text, Theme, Tipped as _, mix,
+    ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING,
+    MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
 };
 
 use super::rows::{dashed, drill};
@@ -241,14 +241,11 @@ impl SettingsView {
                                 ),
                                 None => SharedString::from(profile.id.clone()),
                             };
-                            let text = StyledText::new(account.clone());
-                            let layout = text.layout().clone();
                             div()
                                 .id("settings-profile-account")
                                 .role(Role::Label)
                                 .aria_value(account.clone())
-                                .child(text)
-                                .tip_clipped(account, layout, Perch::Below)
+                                .child(ClippedText::new("account", account))
                                 .min_w_0()
                                 .truncate()
                                 .text_color(muted)
@@ -456,7 +453,7 @@ impl SettingsView {
                             .truncate()
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Body))
-                            .child(name),
+                            .child(ClippedText::new("name", name)),
                     )
                     .children(detail.map(|detail| {
                         div()
@@ -464,7 +461,7 @@ impl SettingsView {
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
-                            .child(detail)
+                            .child(ClippedText::new("detail", detail))
                     })),
             )
             .child(match several {
@@ -746,7 +743,7 @@ impl SettingsView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(SharedString::from(path.clone())),
+                            .child(ClippedText::new("path", path.clone())),
                     )
                     .child(
                         Button::new(SharedString::from(format!("open-local-folder-{path}")))
@@ -953,8 +950,11 @@ impl SettingsView {
         } = account;
         let kind = music::credentials::kind(slug);
         let several = kept.len() > 1;
+        // the account in use whose plan streams nothing says so in red
+        let unplayable = active && self.playback.read(cx).plan_refused();
         let status = match (active, stored, guest) {
             (_, true, true) => Some(t!("login-guest-title")),
+            (true, ..) if unplayable => Some(t!("settings-provider-plan-refused")),
             (true, ..) => Some(t!("settings-provider-current")),
             (false, true, false) => Some(t!("settings-provider-signed-in")),
             (false, false, _) => None,
@@ -1004,7 +1004,7 @@ impl SettingsView {
             stored,
             name: name.into(),
             status,
-            alert: false,
+            alert: unplayable,
             offer,
             press: press.filter(|_| !pending),
             error,
@@ -1738,7 +1738,7 @@ impl RenderOnce for ProviderCard {
                                             hover,
                                         ))
                                     })
-                                    .child(name),
+                                    .child(ClippedText::new("name", name)),
                             )
                             .children(status.map(|status| {
                                 div()
@@ -1750,7 +1750,7 @@ impl RenderOnce for ProviderCard {
                                         (false, true) => theme.primary,
                                         (false, false) => theme.muted_foreground,
                                     })
-                                    .child(status)
+                                    .child(ClippedText::new("status", status))
                             })),
                     )
                     .child(div().flex().flex_none().items_center().child(trailing)),
@@ -1807,7 +1807,10 @@ pub(super) fn account_error(error: &Failure, cx: &App) -> impl IntoElement {
                 .line_height(relative(LEADING))
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
-                .child(crate::shared::trouble::short(error)),
+                .child(ClippedText::new(
+                    "error",
+                    crate::shared::trouble::short(error),
+                )),
         )
 }
 

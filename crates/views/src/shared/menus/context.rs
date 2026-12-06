@@ -3,15 +3,16 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, ClipboardItem, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
-use music::{Album, GenreItem, MediaKind, Playlist, RadioSeed, SavedArtist, Track};
+use music::features::{PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
+use music::{Album, GenreItem, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId};
 use router::{Destination, navigate};
 use state::{
     Addition, Collection, Detail, History, Library, Origin, Outcome, Playback, Progress,
     QueuePlacement, Shelf, Sonora, Toasts,
 };
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, Menu, MenuItem, MenuSearch, Pin, PinKind, Scrollbar,
-    SubmenuState,
+    ActiveTheme as _, ArrowRing, Button, Menu, MenuItem, MenuPress, MenuSearch, Pin, PinKind,
+    Scrollbar, SubmenuState,
 };
 
 use crate::shared::confirm::Confirm;
@@ -143,7 +144,7 @@ impl ItemMenu {
         columns: TrackColumns,
         cx: &App,
     ) -> Menu {
-        let ids: Vec<String> = tracks.iter().filter_map(|track| track.id.clone()).collect();
+        let ids: Vec<TrackId> = tracks.iter().filter_map(|track| track.id.clone()).collect();
         let count = tracks.len();
         // A playlist that picks its own tracks offers no removal at all.
         if detail
@@ -305,7 +306,7 @@ impl ItemMenu {
                                     });
                                     return;
                                 }
-                                let missing: Vec<String> = track_ids
+                                let missing: Vec<TrackId> = track_ids
                                     .iter()
                                     .filter(|id| {
                                         !library.read(cx).holds(&playlist.id, id).unwrap_or(false)
@@ -343,21 +344,19 @@ impl ItemMenu {
         };
         let count = tracks.len();
         let many = count > 1;
-        let held: Vec<String> = tracks.iter().filter_map(|track| track.id.clone()).collect();
-        let imported = !held.is_empty() && held.iter().all(|id| music::is_local_id(id));
-        let ids: Vec<String> = match imported {
+        let held: Vec<TrackId> = tracks.iter().filter_map(|track| track.id.clone()).collect();
+        let imported = !held.is_empty() && held.iter().all(TrackId::is_local);
+        let ids: Vec<TrackId> = match imported {
             true => held,
-            false => held
-                .into_iter()
-                .filter(|id| !music::is_local_id(id))
-                .collect(),
+            false => held.into_iter().filter(|id| !id.plays_locally()).collect(),
         };
         let shelf = match imported {
             true => Shelf::Local,
             false => Shelf::Streaming,
         };
+        let link = track.id.as_ref().map(TrackId::to_string);
         let copy = (!many)
-            .then(|| copy_link_item("copy-track-link", MediaKind::Track, track.id.as_deref(), cx));
+            .then(|| copy_link_item("copy-track-link", MediaKind::Track, link.as_deref(), cx));
         let queued: Vec<Track> = tracks
             .iter()
             .filter(|track| track.playable)
@@ -392,8 +391,8 @@ impl ItemMenu {
         let stations = Sonora::global(cx)
             .session
             .read(cx)
-            .capabilities_of(shelf)
-            .radio;
+            .features_of(shelf)
+            .has::<dyn Radio>();
         let radio = match (many || !stations, track.id.is_some() && track.playable) {
             (true, _) => None,
             (false, true) => {
@@ -415,7 +414,7 @@ impl ItemMenu {
         };
         let album = match (many, columns.album, track.album_id.clone()) {
             (true, _, _) | (false, true, _) => None,
-            (false, false, Some(id)) if Some(id.as_str()) == current_album => None,
+            (false, false, Some(id)) if Some(&*id) == current_album => None,
             (false, false, Some(id)) => Some(
                 MenuItem::new("go-to-album", t!("menu-go-to-album"))
                     .icon("icons/disc-3.svg")
@@ -440,14 +439,14 @@ impl ItemMenu {
             (true, _, _) | (false, true, _) => None,
             (false, false, 0) => Some(
                 MenuItem::new("go-to-artist", t!("menu-go-to-artist"))
-                    .icon("icons/user.svg")
+                    .icon("icons/guitar.svg")
                     .disabled(),
             ),
             (false, false, 1) => {
                 let id = artists[0].1.clone();
                 Some(
                     MenuItem::new("go-to-artist", t!("menu-go-to-artist"))
-                        .icon("icons/user.svg")
+                        .icon("icons/guitar.svg")
                         .on_click(move |_, _, cx| {
                             navigate(Destination::Artist(id.clone().into()), cx)
                         }),
@@ -464,7 +463,7 @@ impl ItemMenu {
                     }));
                 Some(
                     MenuItem::new("go-to-artist", t!("menu-go-to-artist"))
-                        .icon("icons/user.svg")
+                        .icon("icons/guitar.svg")
                         .submenu(artist_menu, self.artist_submenu.clone()),
                 )
             }
@@ -475,7 +474,9 @@ impl ItemMenu {
             (false, Some(id)) => Some(
                 MenuItem::new("view-details", t!("menu-view-details"))
                     .icon("icons/info.svg")
-                    .on_click(move |_, _, cx| navigate(Destination::Song(id.clone().into()), cx)),
+                    .on_click(move |_, _, cx| {
+                        navigate(Destination::Song(id.to_string().into()), cx)
+                    }),
             ),
             (false, None) => Some(
                 MenuItem::new("view-details", t!("menu-view-details"))
@@ -506,7 +507,7 @@ impl ItemMenu {
         // they get the station's own menu instead.
         if tracks
             .iter()
-            .all(|track| track.id.as_deref().is_some_and(music::is_station_id))
+            .all(|track| track.id.as_ref().is_some_and(TrackId::is_station))
         {
             let stations = Sonora::global(cx).radio_stations.read(cx);
             let mut groups = match (many, stations.of(track)) {
@@ -602,7 +603,7 @@ fn item_shell(id: &'static str, tiles: Vec<Tile>) -> Menu {
     let menu = Menu::new(id).min_w(ITEM_MENU_WIDTH);
     match tiles.is_empty() {
         true => menu,
-        false => menu.header(Tiles(tiles)),
+        false => menu.header_with_press(move |press| Tiles(tiles, press)),
     }
 }
 
@@ -675,14 +676,16 @@ impl FluentBuilder for Tile {}
 
 /// The row of toggles on top of an item menu: the favorite, the library where it is apart from
 /// the favorites, the download and the pin. The tiles share the row evenly, only a tile that is on
-/// has a fill, and they leave the menu open when picked.
+/// has a fill, and they leave the menu open when picked. Letting go of the press that opened the
+/// menu over a tile picks it, as it does over a row.
 #[derive(IntoElement)]
-struct Tiles(Vec<Tile>);
+struct Tiles(Vec<Tile>, Option<MenuPress>);
 
 impl RenderOnce for Tiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
         let tucked = ui::tucked(theme.radius, window);
+        let press = self.1;
         div()
             .flex()
             .flex_row()
@@ -722,7 +725,16 @@ impl RenderOnce for Tiles {
                         None => button.icon(icon),
                     })
                     .when_some(on_click, |button, click| {
-                        button.on_click(move |_, window, cx| click(window, cx))
+                        let released = click.clone();
+                        button
+                            .on_click(move |_, window, cx| click(window, cx))
+                            .when_some(press.clone(), |button, press| {
+                                button.on_mouse_up(press.button(), move |event, window, cx| {
+                                    if press.release(event, cx).is_some() {
+                                        released(window, cx);
+                                    }
+                                })
+                            })
                     })
             }))
     }
@@ -768,7 +780,7 @@ fn heart_tile(saved: bool) -> Tile {
 /// in which case they are all taken out, and the library and download tiles work the same way.
 fn track_tiles(
     tracks: &[Track],
-    ids: &[String],
+    ids: &[TrackId],
     shelf: Shelf,
     imported: bool,
     pin: Option<Pin>,
@@ -778,20 +790,20 @@ fn track_tiles(
     let library = sonora.library.clone();
     let editable = sonora.session.read(cx).shape_of(shelf).editable();
     let state = library.read(cx);
-    let actionable = |pending: fn(&Library, &str) -> bool| -> Vec<Track> {
+    let actionable = |pending: fn(&Library, &TrackId) -> bool| -> Vec<Track> {
         tracks
             .iter()
-            .filter(|track| track.id.as_deref().is_some_and(|id| !pending(state, id)))
+            .filter(|track| track.id.as_ref().is_some_and(|id| !pending(state, id)))
             .cloned()
             .collect()
     };
     // A pending change already shows in the library, so the tiles light up for where the
     // tracks are headed and are only disabled until it lands, the way the track rows do.
-    let named: Vec<&str> = tracks
+    let named: Vec<&TrackId> = tracks
         .iter()
-        .filter_map(|track| track.id.as_deref())
+        .filter_map(|track| track.id.as_ref())
         .collect();
-    let every = |test: fn(&Library, &str) -> bool| {
+    let every = |test: fn(&Library, &TrackId) -> bool| {
         !named.is_empty() && named.iter().all(|id| test(state, id))
     };
 
@@ -807,7 +819,7 @@ fn track_tiles(
                 }
                 let tracks = favorable
                     .iter()
-                    .filter(|track| !track.id.as_deref().is_some_and(|id| library.saved(id)))
+                    .filter(|track| !track.id.as_ref().is_some_and(|id| library.saved(id)))
                     .cloned()
                     .collect();
                 library.save_tracks(tracks, true, cx);
@@ -816,8 +828,8 @@ fn track_tiles(
     });
 
     let shelved = editable.then(|| {
-        let held = actionable(Library::pending_library);
-        let present = every(Library::in_library);
+        let held = actionable(Library::pending_track_library);
+        let present = every(Library::track_in_library);
         Tile::new("tile-library", "icons/library-big.svg", "menu-save-library")
             .active(present)
             .when(!held.is_empty(), |tile| {
@@ -825,8 +837,10 @@ fn track_tiles(
                 tile.on_click(move |_, cx| {
                     library.update(cx, |library, cx| {
                         for track in held.clone() {
-                            let there =
-                                track.id.as_deref().is_some_and(|id| library.in_library(id));
+                            let there = track
+                                .id
+                                .as_ref()
+                                .is_some_and(|id| library.track_in_library(id));
                             if there == present {
                                 library.set_track_in_library(track, !present, cx);
                             }
@@ -887,7 +901,17 @@ fn download_tile(
 /// is on its way, as in once every track is, and as failed when a track failed and none is
 /// left running. Nothing shows for a provider that cannot download, unless something is there
 /// to remove.
-fn track_download_tile(tracks: &[Track], ids: &[String], cx: &App) -> Option<Tile> {
+fn track_download_tile(tracks: &[Track], ids: &[TrackId], cx: &App) -> Option<Tile> {
+    // downloads keep the provider's own ids, since nothing else downloads
+    let ids: Vec<String> = ids
+        .iter()
+        .filter_map(TrackId::provider)
+        .map(str::to_owned)
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let ids = ids.as_slice();
     let sonora = Sonora::global(cx);
     let downloads = sonora.downloads.clone();
     let state = downloads.read(cx);
@@ -899,7 +923,7 @@ fn track_download_tile(tracks: &[Track], ids: &[String], cx: &App) -> Option<Til
         () if states.contains(&Some(Progress::Failed)) => Some(Progress::Failed),
         () => None,
     };
-    if progress.is_none() && !sonora.session.read(cx).capabilities().downloads {
+    if progress.is_none() && !sonora.session.read(cx).downloads() {
         return None;
     }
     let done = match ids {
@@ -942,7 +966,7 @@ fn set_download_tile(saved: Saved, cx: &App) -> Option<Tile> {
     let sonora = Sonora::global(cx);
     let downloads = sonora.downloads.clone();
     let progress = downloads.read(cx).set(kind, &id);
-    if progress.is_none() && !sonora.session.read(cx).capabilities().downloads {
+    if progress.is_none() && !sonora.session.read(cx).downloads() {
         return None;
     }
     let done = Some(downloads.read(cx).share(kind, &id));
@@ -1065,8 +1089,8 @@ fn artist_tiles(artist: &SavedArtist, cx: &App) -> Vec<Tile> {
     let follow = sonora
         .session
         .read(cx)
-        .capabilities_of(Shelf::of(&artist.id))
-        .follow_artists
+        .client_of(Shelf::of(&artist.id))
+        .is_some()
         .then(|| {
             let state = sonora.library.read(cx);
             let saved = state.saved_artist(&artist.id);
@@ -1193,8 +1217,8 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
     let visibility_offered = Sonora::global(cx)
         .session
         .read(cx)
-        .capabilities()
-        .playlist_visibility;
+        .features_of(Shelf::Streaming)
+        .has::<dyn PlaylistVisibility>();
     let visibility = (!imported && visibility_offered).then(|| {
         MenuItem::new(
             "playlist-visibility",
@@ -1214,30 +1238,33 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
             }
         })
     });
-    // Rules edit where the provider takes smart playlists and the account owns this one.
+    // Rules edit where the provider takes smart playlists and the account owns this one. A
+    // provider that cannot turn a hand-filled playlist into a smart one offers it only on a
+    // playlist it already fills from rules, which is one no track can be added to.
     let smart_rules = (playlist.owned
         && !imported
         && Sonora::global(cx)
             .session
             .read(cx)
-            .capabilities_of(Shelf::of(&playlist.id))
-            .smart_playlists)
-        .then(|| {
-            MenuItem::new("smart-playlist-rules", t!("smart-rules-edit-title"))
-                .icon("icons/list-plus.svg")
-                .on_click({
-                    let playlist = playlist.clone();
-                    move |_, window, cx| {
-                        SmartPlaylistEditor::open(
-                            SmartEdit::Rules {
-                                playlist: playlist.clone(),
-                            },
-                            window,
-                            cx,
-                        );
-                    }
-                })
-        });
+            .features_of(Shelf::of(&playlist.id))
+            .get::<dyn SmartPlaylists>()
+            .is_some_and(|smart| smart.vocabulary().converts || playlist.read_only))
+    .then(|| {
+        MenuItem::new("smart-playlist-rules", t!("smart-rules-edit-title"))
+            .icon("icons/list-plus.svg")
+            .on_click({
+                let playlist = playlist.clone();
+                move |_, window, cx| {
+                    SmartPlaylistEditor::open(
+                        SmartEdit::Rules {
+                            playlist: playlist.clone(),
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            })
+    });
     let actions = match playlist.owned {
         true => visibility
             .into_iter()
@@ -1350,7 +1377,7 @@ pub(crate) fn item_menu(
 /// pin, so a station that is gone can still be taken down.
 fn pinned_station_menu(pin: &Pin, cx: &App) -> Menu {
     let track = Track {
-        id: Some(pin.id.clone()),
+        id: Some(TrackId::from(pin.id.as_str())),
         ..Track::default()
     };
     match Sonora::global(cx).radio_stations.read(cx).of(&track) {
@@ -1498,8 +1525,8 @@ fn radio_item(
     let stations = Sonora::global(cx)
         .session
         .read(cx)
-        .capabilities_of(Shelf::of(id))
-        .radio;
+        .features_of(Shelf::of(id))
+        .has::<dyn Radio>();
     if !stations {
         return None;
     }
@@ -1531,21 +1558,40 @@ fn saved_track(id: &str, cx: &App) -> Option<Track> {
         .state(Shelf::of(id))
         .tracks()
         .iter()
-        .find(|track| track.id.as_deref() == Some(id))
+        .find(|track| track.has_id(id))
         .cloned()
 }
 
 /// The Copy link item. The link is made while the menu is built, so an item with no link shows
-/// up disabled and says why on hover.
+/// up disabled and says why on hover. A server that makes share links on request, such as
+/// Navidrome with sharing on, makes one on click instead.
 fn copy_link_item(id: &'static str, kind: MediaKind, target: Option<&str>, cx: &App) -> MenuItem {
     let item = MenuItem::new(id, t!("menu-copy-link")).icon("icons/link.svg");
-    match share_link(kind, target, cx) {
-        Ok(url) => item.on_click(move |_, _, cx| {
+    let on_server = target.filter(|target| server_shares(target, cx));
+    match (share_link(kind, target, cx), on_server) {
+        (Ok(url), _) => item.on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
             Toasts::show(Outcome::Done, "toast-link-copied", cx);
         }),
-        Err(reason) => item.disabled().tooltip(reason),
+        (Err(_), Some(target)) => {
+            let target = target.to_owned();
+            item.on_click(move |_, _, cx| {
+                let links = Sonora::global(cx).links.clone();
+                links.update(cx, |links, cx| links.share(kind, target.clone(), cx));
+            })
+        }
+        (Err(reason), None) => item.disabled().tooltip(reason),
     }
+}
+
+/// Whether the signed-in provider's server makes a share link to `id` on request.
+fn server_shares(id: &str, cx: &App) -> bool {
+    !music::is_local_id(id)
+        && Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .has::<dyn ServerShares>()
 }
 
 /// The link that shares `id`, or the Fluent key of the reason there is none.
@@ -1580,8 +1626,8 @@ pub(crate) fn new_playlist_menu(
         && Sonora::global(cx)
             .session
             .read(cx)
-            .capabilities_of(shelf)
-            .smart_playlists;
+            .features_of(shelf)
+            .has::<dyn SmartPlaylists>();
     // An import lands on the local shelf, which only exists once a music folder is configured.
     let importable = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
     Menu::new("playlist-background-menu")

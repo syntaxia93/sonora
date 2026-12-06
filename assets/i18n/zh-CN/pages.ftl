@@ -45,6 +45,7 @@ login-usage-consent = 帮助我们估算有多少人使用 Sonora。
 login-device-code = 在 { $url } 输入此代码
 login-server-title = 连接到你的音乐服务器
 login-server-detail = Navidrome、Gonic 或其他 OpenSubsonic 服务器。
+login-subsonic-hint = 适用于 Navidrome、Gonic 和其他 OpenSubsonic 服务器。
 login-server-hint = https://music.example.com
 login-jellyfin-title = 连接到 Jellyfin
 login-jellyfin-detail = 使用你的 Jellyfin 账户登录。
@@ -89,14 +90,48 @@ artist-favorite-songs-count = { $count ->
    *[other] 已收藏 { $count } 首歌曲
 }
 artist-releases = 发行作品
+release-countdown-heading = 发行倒计时
+release-countdown-left =
+    距离发行还有 { $days ->
+        [one] { $days } 天
+       *[other] { $days } 天
+    } { $hours ->
+        [one] { $hours } 小时
+       *[other] { $hours } 小时
+    } { $minutes ->
+        [one] { $minutes } 分
+       *[other] { $minutes } 分
+    } { $seconds ->
+        [one] { $seconds } 秒
+       *[other] { $seconds } 秒
+    }
+release-countdown-days = { $count ->
+        [one] 天
+       *[other] 天
+    }
+release-countdown-hours = { $count ->
+        [one] 小时
+       *[other] 小时
+    }
+release-countdown-minutes = { $count ->
+        [one] 分
+       *[other] 分
+    }
+release-countdown-seconds = { $count ->
+        [one] 秒
+       *[other] 秒
+    }
 artist-filter-all = 全部
 artist-filter-singles = 单曲
 artist-filter-eps = EP
 artist-appears-on = 参与作品
 album-also-like = 你可能还喜欢
-album-tab-artists = 歌手
+album-more-by = { $artist } 的更多作品
+album-similar-artists = 相似歌手
 album-label = ℗ { $label }
 album-disc = 第 { $number } 碟
+album-disc-work = 第 { $number } 碟 · { $work }
+album-other-tracks = 其他歌曲
 
 # user profile page
 user-eyebrow = 个人资料
@@ -146,6 +181,7 @@ search-no-matches = 无匹配结果
 search-results = 结果
 search-artists = 歌手
 search-albums-playlists = 专辑和播放列表
+search-songs-stations = 歌曲和电台
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -207,3 +243,21 @@ tags-composer = 作曲家
 tags-publisher = 发行商
 tags-isrc = ISRC
 tags-comment = 备注
+
+# New releases
+releases-eyebrow = 你关注的歌手
+releases-checking = 正在检查歌手（{ $done } / { $total }）
+releases-filters = 发行类型
+releases-filter-albums = 专辑
+releases-filter-singles = 单曲和 EP
+releases-filter-compilations = 合辑
+releases-filter-appears-on = 参与作品
+releases-empty = 你关注的歌手在此期间没有发行作品。
+releases-no-artists = 关注歌手后，即可在这里查看他们的最新发行。
+releases-filtered = 没有这些类型的发行作品。
+releases-not-loaded = 无法加载最新发行。
+releases-load-more = 加载更多
+releases-unsupported = 此音乐服务暂不支持最新发行。
+releases-guest = 访客模式下无法查看最新发行。登录账号后，Sonora 才能获取你关注的歌手。
+releases-offline = 重新连接后才能完成最新发行的加载。
+releases-incomplete = 部分歌手的发行作品未能加载。
