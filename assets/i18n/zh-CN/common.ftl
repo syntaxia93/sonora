@@ -55,6 +55,7 @@ runtime-hours = { $hours }小时{ $minutes }分
 
 # navigation
 nav-history = 最近播放
+nav-releases = 最新发行
 nav-home = 首页
 nav-search = 搜索
 nav-library = 你的音乐库
@@ -62,7 +63,6 @@ sidebar-library = 音乐库
 nav-settings = 设置
 account-manage = 管理账户
 account-label-numbered = { $label }（{ $number }）
-account-service-server = { $service } · { $server }
 nav-songs = 歌曲
 nav-albums = 专辑
 nav-playlists = 播放列表
@@ -139,6 +139,7 @@ column-album = 专辑
 column-genre = 流派
 column-date-added = 添加日期
 column-date-liked = 收藏日期
+column-random = 随机
 column-added-by = 添加者
 column-modified = 修改时间
 column-length = 时长
@@ -216,6 +217,11 @@ count-songs =
         [one] { $count } 首歌曲
        *[other] { $count } 首歌曲
     }
+count-releases =
+    { $count ->
+        [one] { $count } 部作品
+       *[other] { $count } 部作品
+    }
 count-tracks =
     { $count ->
         [one] { $count } 首歌曲
@@ -258,3 +264,4 @@ nav-return-top = 返回顶部
 
 # power
 wake-reason = 正在播放音乐
+autostart-reason = 登录时启动 Sonora

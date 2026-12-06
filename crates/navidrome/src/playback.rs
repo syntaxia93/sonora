@@ -14,7 +14,7 @@ use std::time::Duration;
 use anyhow::Result;
 use async_trait::async_trait;
 use engine::{Fetch, Loudness};
-use music::{PlaybackConfig, PlaybackEvents, PlaybackFactory, Player};
+use music::{Ask, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, TrackId};
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
 use sound::mp4::{Input, Prepared, Remote};
@@ -71,7 +71,8 @@ impl Fetch for Navidrome {
 
     /// Opens the stream and asks for the length and loudness at the same time, so neither round
     /// trip waits on the other. The preroll usually covers the lookup entirely.
-    async fn load(&self, id: &str) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, _ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         let (stream, details) = tokio::join!(
             async {
                 let response = self.client.open_stream(&self.media, id).await?;
@@ -112,7 +113,8 @@ impl Fetch for Navidrome {
     }
 
     /// Opens a track whose metadata was prepared on the cancellable load task.
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        let id = track.provider()?;
         let total = loaded.stream.total();
         let mut builder = rodio::Decoder::builder()
             .with_symphonia_decoder::<Aac>()
@@ -143,7 +145,13 @@ impl Fetch for Navidrome {
 
     /// Starts a ranged download near `at` when the main download is still far away. A format
     /// or server that cannot do that keeps the ordinary progressive decoder.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let file = loaded.file.as_ref().zip(loaded.details.duration);
         let entered = file.and_then(|(file, length)| {
             file.enter(&loaded.stream, length, at, |reader| {
@@ -152,7 +160,7 @@ impl Fetch for Navidrome {
         });
         entered
             .map(|(decoder, start)| (Decoded::new(decoder), start))
-            .or_else(|| self.open(id, loaded, at).map(|source| (source, at)))
+            .or_else(|| self.open(track, loaded, at).map(|source| (source, at)))
     }
 
     /// A progressive file opens without seeking, so later seeks reopen it with its current length.

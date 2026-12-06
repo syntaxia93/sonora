@@ -288,3 +288,20 @@ function SilentUpgrade: Boolean;
 begin
   Result := WizardSilent and (WizardForm.PrevAppDir <> '');
 end;
+
+// Remove this installation's login entry after uninstalling. Another copy may own the entry.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Command: String;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
+    '{#AppName}', Command) and
+    (CompareText(Command, '"' + ExpandConstant('{app}\{#AppExeName}') + '"') = 0) then
+  begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
+    RegDeleteValue(HKCU,
+      'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', '{#AppName}');
+  end;
+end;

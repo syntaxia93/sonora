@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{Playcounts, PlaylistVisibility, Radio, SmartPlaylists};
 use music::{
-    Capabilities, Catalog, MusicApi as _, MusicProvider, ProviderSession, Shape, SignIn,
-    credentials,
+    Catalog, Features, MusicApi as _, MusicProvider, ProviderSession, Shape, SignIn, credentials,
 };
 
 use crate::playback::Factory;
@@ -24,12 +24,6 @@ pub use lyrics::NavidromeLyrics;
 const NAME: &str = "Navidrome";
 /// The first account keeps the unsuffixed slug used by older builds.
 const SLUG: &str = "navidrome";
-
-/// The native player has no download shelf, so download controls would always fail.
-const CAPABILITIES: Capabilities = Capabilities {
-    downloads: false,
-    ..Capabilities::ALL
-};
 
 /// One server account. Its slug identifies its credentials, library and artwork caches.
 pub struct NavidromeProvider {
@@ -72,16 +66,14 @@ impl NavidromeProvider {
                 session: client.session(),
             },
         )?;
+        let api = Arc::new(client.clone());
         Ok(ProviderSession {
             profile,
-            api: Arc::new(client.clone()),
+            features: features(&api, smart_playlists),
+            api,
             playback: Arc::new(Factory::new(client)),
             shape: Shape::Catalog(Catalog::Fixed),
             authenticated: true,
-            capabilities: Capabilities {
-                smart_playlists,
-                ..CAPABILITIES
-            },
         })
     }
 
@@ -105,16 +97,14 @@ impl NavidromeProvider {
                         log::warn!("navidrome: cannot keep the renewed session: {error:#}");
                     }
                 }
+                let api = Arc::new(client.clone());
                 Ok(Some(ProviderSession {
                     profile,
-                    api: Arc::new(client.clone()),
+                    features: features(&api, smart_playlists),
+                    api,
                     playback: Arc::new(Factory::new(client)),
                     shape: Shape::Catalog(Catalog::Fixed),
                     authenticated: true,
-                    capabilities: Capabilities {
-                        smart_playlists,
-                        ..CAPABILITIES
-                    },
                 }))
             }
             Err(error) if music::trouble::offline(&format!("{error:#}")) => Err(error),
@@ -124,6 +114,15 @@ impl NavidromeProvider {
             }
         }
     }
+}
+
+/// What the native API implements. Smart rules depend on the signed-in server's version.
+fn features(client: &Arc<NavidromeClient>, smart: bool) -> Features {
+    Features::default()
+        .with::<dyn Radio>(client.clone())
+        .with::<dyn PlaylistVisibility>(client.clone())
+        .with_if::<dyn SmartPlaylists>(smart, || client.clone())
+        .fact(Playcounts)
 }
 
 impl Default for NavidromeProvider {

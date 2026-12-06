@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The format a sheet is written in. A bump drops every sheet an older run stored, which is how
 /// a change to what a sheet means reaches the sheets already on disk.
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 const PASSING: bool = cfg!(debug_assertions);
 const CAPACITY: usize = 500;
 /// How long a stored sheet is trusted. A service is never asked again for a track it has

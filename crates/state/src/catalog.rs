@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
@@ -68,6 +69,8 @@ trait CatalogBackend: Send + Sync {
     ) -> Result<GenreDetail>;
 }
 
+/// The signed-in provider. An album or playlist it hands over is kept in the cache and copied
+/// into every queue it plays from, so its tracks share their repeated text on the way in.
 struct ApiBackend(Arc<dyn MusicApi>);
 
 #[async_trait]
@@ -98,7 +101,9 @@ impl CatalogBackend for ApiBackend {
         self.0.track(id).await
     }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
-        self.0.album(id).await
+        let mut album = self.0.album(id).await?;
+        music::share_text(&mut album.tracks);
+        Ok(album)
     }
     async fn song_album(&self, id: &str) -> Result<Option<Album>> {
         self.0.song_album(id).await
@@ -111,14 +116,18 @@ impl CatalogBackend for ApiBackend {
         self.0.album_catalogue(album_id, artist_id).await
     }
     async fn playlist(&self, id: &str) -> Result<PlaylistDetail> {
-        self.0.playlist(id).await
+        let mut playlist = self.0.playlist(id).await?;
+        music::share_text(&mut playlist.tracks);
+        Ok(playlist)
     }
     async fn playlist_with_preview(
         &self,
         id: &str,
         preview: mpsc::Sender<PlaylistPreview>,
     ) -> Result<PlaylistDetail> {
-        self.0.playlist_with_preview(id, preview).await
+        let mut playlist = self.0.playlist_with_preview(id, preview).await?;
+        music::share_text(&mut playlist.tracks);
+        Ok(playlist)
     }
     async fn playlist_continuation(
         &self,
@@ -261,10 +270,18 @@ impl CatalogSource {
     }
 
     pub(crate) fn peek_album(&self, id: &str) -> Option<Arc<AlbumDetail>> {
-        self.albums.peek(id)
+        self.albums
+            .peek(id)
+            .filter(|album| !album_release_ended(album.release_at))
     }
 
+    /// Loads the album again when the cache still holds its prerelease track list.
     pub(crate) async fn album(&self, id: &str) -> Result<Arc<AlbumDetail>> {
+        let album = self.albums.load(id, self.backend.album(id)).await?;
+        if !album_release_ended(album.release_at) {
+            return Ok(album);
+        }
+        self.invalidate_album(id).await;
         self.albums.load(id, self.backend.album(id)).await
     }
 
@@ -277,6 +294,7 @@ impl CatalogSource {
             Some(album) => Ok(Arc::new(AlbumDetail {
                 album,
                 tracks: Vec::new(),
+                release_at: None,
             })),
             None => self.album(id).await,
         }
@@ -376,6 +394,7 @@ impl CatalogSource {
                     .first()
                     .and_then(|artist| artist.id.clone());
                 let mut credit_ids = track
+                    .meta
                     .credits
                     .iter()
                     .filter_map(|credit| credit.id.clone())
@@ -430,27 +449,29 @@ impl CatalogSource {
                         .find(|album_track| album_track.id == track.id)
                 });
                 let playcount = album_track
-                    .and_then(|track| track.playcount)
-                    .or(track.playcount);
+                    .and_then(|track| track.meta.playcount)
+                    .or(track.meta.playcount);
                 if let Some(album_track) = album_track {
                     if track.genres.is_empty() {
                         track.genres.clone_from(&album_track.genres);
                     }
-                    if track.tags.is_empty() {
-                        track.tags.clone_from(&album_track.tags);
-                    }
-                    if track.moods.is_empty() {
-                        track.moods.clone_from(&album_track.moods);
-                    }
+                    track.meta.edit(|meta| {
+                        if meta.tags.is_empty() {
+                            meta.tags.clone_from(&album_track.meta.tags);
+                        }
+                        if meta.moods.is_empty() {
+                            meta.moods.clone_from(&album_track.meta.moods);
+                        }
+                        meta.bpm = meta.bpm.or(album_track.meta.bpm);
+                    });
                     if track.album_artist.is_empty() {
                         track.album_artist.clone_from(&album_track.album_artist);
                     }
-                    track.bpm = track.bpm.or(album_track.bpm);
                 }
                 if track.album_artist.is_empty()
                     && let Some(album) = &album
                 {
-                    track.album_artist.clone_from(&album.album.artists);
+                    track.album_artist = album.album.artists.as_str().into();
                 }
                 Ok(SongPage {
                     track,
@@ -462,6 +483,17 @@ impl CatalogSource {
             })
             .await
     }
+}
+
+/// A prerelease snapshot becomes stale at the provider's announced instant.
+pub(crate) fn album_release_ended(release_at: Option<i64>) -> bool {
+    release_at.is_some_and(|release_at| {
+        u64::try_from(release_at).is_ok_and(|deadline| {
+            UNIX_EPOCH
+                .elapsed()
+                .is_ok_and(|now| now.as_secs() >= deadline)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -476,7 +508,7 @@ mod tests {
     use async_trait::async_trait;
     use music::{
         Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, GenreDetail, Playlist,
-        PlaylistDetail, Track,
+        PlaylistDetail, Track, TrackId,
     };
 
     use super::{CatalogBackend, CatalogCache, CatalogSource};
@@ -523,17 +555,17 @@ mod tests {
 
         fn track_value(&self, id: &str) -> Track {
             Track {
-                id: Some(id.to_owned()),
+                id: Some(TrackId::from(id)),
                 name: format!("{}:{id}", self.label),
                 playable: true,
-                artists: "Artist".to_owned(),
-                artist_refs: vec![ArtistRef {
+                artists: "Artist".into(),
+                artist_refs: Arc::from([ArtistRef {
                     name: "Artist".to_owned(),
                     id: Some("artist".to_owned()),
                     channel: false,
-                }],
-                album: "Album".to_owned(),
-                album_id: Some("album".to_owned()),
+                }]),
+                album: "Album".into(),
+                album_id: Some("album".into()),
                 track_number: 1,
                 disc_number: 1,
                 ..Default::default()
@@ -548,6 +580,7 @@ mod tests {
                     ..Default::default()
                 },
                 tracks: Vec::new(),
+                release_at: None,
             }
         }
 
@@ -683,11 +716,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_expired_album_reloads_while_an_upcoming_album_stays_cached() {
+        let api = Arc::new(FakeBackend::new("remote"));
+        let catalog = CatalogSource::test(api.clone());
+        for (id, release_at) in [("released", 0), ("upcoming", i64::MAX)] {
+            let snapshot = catalog
+                .albums
+                .load(id, async {
+                    Ok(AlbumDetail {
+                        release_at: Some(release_at),
+                        ..api.album_value(id)
+                    })
+                })
+                .await
+                .unwrap();
+            let peek = catalog.peek_album(id);
+            let opened = catalog.album(id).await.unwrap();
+            if id == "released" {
+                assert!(peek.is_none());
+                assert_eq!(opened.release_at, None);
+                assert_eq!(api.called("album", id), 1);
+            } else {
+                assert!(Arc::ptr_eq(&peek.unwrap(), &snapshot));
+                assert!(Arc::ptr_eq(&opened, &snapshot));
+                assert_eq!(api.called("album", id), 0);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn song_keeps_its_required_track_when_enrichment_fails() {
         let api = Arc::new(FakeBackend::failing_optional("remote"));
         let catalog = CatalogSource::test(api);
         let song = catalog.song("song").await.unwrap();
-        assert_eq!(song.track.id.as_deref(), Some("song"));
+        assert!(song.track.has_id("song"));
         assert!(song.album.is_none());
         assert!(song.artist.is_none());
         assert!(song.portraits.is_empty());

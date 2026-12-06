@@ -45,6 +45,7 @@ login-usage-consent = Help us estimate how many people use Sonora.
 login-device-code = Enter this code at { $url }
 login-server-title = Connect to your Subsonic server
 login-server-detail = Navidrome, Gonic or any OpenSubsonic server.
+login-subsonic-hint = For Navidrome, Gonic and any other OpenSubsonic server.
 login-server-hint = https://music.example.com
 login-jellyfin-title = Connect to Jellyfin
 login-jellyfin-detail = Sign in with your Jellyfin account.
@@ -89,14 +90,48 @@ artist-favorite-songs-count = { $count ->
    *[other] { $count } songs in your Favorites
 }
 artist-releases = Releases
+release-countdown-heading = Release countdown
+release-countdown-left =
+    Out in { $days ->
+        [one] { $days } day
+       *[other] { $days } days
+    }, { $hours ->
+        [one] { $hours } hour
+       *[other] { $hours } hours
+    }, { $minutes ->
+        [one] { $minutes } minute
+       *[other] { $minutes } minutes
+    } and { $seconds ->
+        [one] { $seconds } second
+       *[other] { $seconds } seconds
+    }
+release-countdown-days = { $count ->
+        [one] Day
+       *[other] Days
+    }
+release-countdown-hours = { $count ->
+        [one] Hour
+       *[other] Hours
+    }
+release-countdown-minutes = { $count ->
+        [one] Minute
+       *[other] Minutes
+    }
+release-countdown-seconds = { $count ->
+        [one] Second
+       *[other] Seconds
+    }
 artist-filter-all = All
 artist-filter-singles = Singles
 artist-filter-eps = EPs
 artist-appears-on = Appears on
 album-also-like = You might also like
-album-tab-artists = Artists
+album-more-by = More by { $artist }
+album-similar-artists = Similar artists
 album-label = ℗ { $label }
 album-disc = Disc { $number }
+album-disc-work = Disc { $number } · { $work }
+album-other-tracks = Other tracks
 
 # user profile page
 user-eyebrow = Profile
@@ -146,6 +181,7 @@ search-no-matches = No matches
 search-results = Results
 search-artists = Artists
 search-albums-playlists = Albums & playlists
+search-songs-stations = Songs & radio stations
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -207,3 +243,21 @@ tags-composer = Composer
 tags-publisher = Publisher
 tags-isrc = ISRC
 tags-comment = Comment
+
+# New releases
+releases-eyebrow = From artists you follow
+releases-checking = Checking { $done } of { $total } artists
+releases-filters = Release types
+releases-filter-albums = Albums
+releases-filter-singles = Singles and EPs
+releases-filter-compilations = Compilations
+releases-filter-appears-on = Appears on
+releases-empty = No releases from the artists you follow in this period.
+releases-no-artists = Follow artists to see their new releases here.
+releases-filtered = No releases of these types.
+releases-not-loaded = New releases could not be loaded.
+releases-load-more = Load more
+releases-unsupported = This service doesn't support New Releases yet.
+releases-guest = New Releases is unavailable in guest mode. Without a signed-in account, Sonora can't see which artists you follow.
+releases-offline = Reconnect to finish loading new releases.
+releases-incomplete = Some artists' releases could not be loaded.

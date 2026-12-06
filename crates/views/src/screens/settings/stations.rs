@@ -8,7 +8,6 @@ use ui::{ActiveTheme as _, Artwork, Button, Text};
 
 use super::rows::drill;
 use super::{Group, SettingsView, Slot};
-use crate::screens::radio;
 use crate::shared::station_editor::{StationEdit, StationEditor};
 use crate::shared::station_menu::{export, import};
 
@@ -124,7 +123,7 @@ impl SettingsView {
         let theme = *cx.theme();
         let key = listed.key();
         let station = &listed.station;
-        let host = radio::host(&station.address);
+        let host = music::stations::host(&station.address).map(str::to_owned);
         let (changed, removed) = (listed.clone(), listed.clone());
 
         div()
@@ -154,7 +153,7 @@ impl SettingsView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(SharedString::from(station.name.clone())),
+                            .child(ui::ClippedText::new("name", station.name.clone())),
                     )
                     .children(host.map(|host| {
                         div()
@@ -162,7 +161,7 @@ impl SettingsView {
                             .truncate()
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
-                            .child(SharedString::from(host))
+                            .child(ui::ClippedText::new("host", host))
                     })),
             )
             .child(

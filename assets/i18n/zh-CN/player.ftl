@@ -94,7 +94,6 @@ signal-path-codec-other = 其他编码
 # lyrics
 lyrics-title = 歌词
 lyrics-copy = 复制歌词
-lyrics-via = 来自 { $service }
 lyrics-idle = 播放一些内容以查看歌词
 lyrics-loading = 正在查找歌词…
 lyrics-missing = 抱歉，未找到歌词！

@@ -13,6 +13,7 @@ mod flight;
 mod form;
 mod glass;
 mod glide;
+mod hint;
 mod hold;
 mod info_card;
 mod inline_links;
@@ -50,6 +51,7 @@ mod separator;
 mod shader;
 mod shield;
 mod skeleton;
+mod slots;
 mod sparkle;
 mod spinner;
 mod swipe;
@@ -71,8 +73,8 @@ mod waves;
 
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
-    Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, cover_palette, prefetch, prefetching,
-    reload_artwork, retry_failed, set_artwork_variants,
+    Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, clear_artwork_cache, cover_palette,
+    prefetch, prefetching, reload_artwork, retry_failed, set_artwork_variants,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
@@ -94,6 +96,7 @@ pub use glass::{
     GLASS_BLUR, GLASS_FILL, bar_surface, blurring, frost, glass, popover_fill, popover_surface,
 };
 pub use glide::{Glide, ScrollPosition, scrolling};
+pub use hint::Hint;
 pub use hold::{Held, Hold, held};
 pub use info_card::{Fact, InfoCard};
 pub use inline_links::{InlineLink, InlineLinks};
@@ -114,7 +117,7 @@ pub use layout::{ALWAYS, GRAND, MIN_CONTENT, ROOMY, Room, SNUG, VAST, WIDE};
 pub use lazy::Lazy;
 pub use level_meter::LevelMeter;
 pub use linger::{Linger, lingers};
-pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuSearch, SubmenuState, close_menu};
+pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuPress, MenuSearch, SubmenuState, close_menu};
 pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width, tucked};
 pub use modal::{Modal, corners};
 pub use motion::{
@@ -140,13 +143,15 @@ pub use response_graph::{
 };
 pub use response_sketch::ResponseSketch;
 pub use scrollbar::{
-    Scrollbar, cancel_middle_scroll, release_middle_scroll, scrolled, update_middle_scroll,
+    RowMarker, Scrollbar, cancel_middle_scroll, release_middle_scroll, scrolled,
+    update_middle_scroll,
 };
 pub use scroller::{Scroller, middle_scroll, perch_room, perched, return_to, return_top};
 pub use scrubber::{Scrubber, ScrubberState};
 pub use separator::Separator;
 pub use shield::Shield;
 pub use skeleton::{Initials, Skeleton};
+pub use slots::Slots;
 pub use sparkle::Sparkle;
 pub use spinner::{Spin, Spinner};
 pub use swipe::{hold_swipe, swipe_pull, swiped};
@@ -167,7 +172,7 @@ pub use theme::{
 pub use themed::Themed;
 pub use time::{clock, runtime, tabular};
 pub use toast::Toast;
-pub use tooltip::{Perch, Tipped, Tooltip};
+pub use tooltip::{ClippedText, Perch, Tipped, Tooltip};
 pub use traffic_light_controls::TrafficLightControls;
 pub use unfold::{Cascade, Unfold};
 pub use vacancy::Vacancy;

@@ -74,6 +74,8 @@ toast-soloist-refused = Soloist 无法继续登录
 toast-soloist-ready = Spotify 现在通过 Soloist 播放
 toast-soloist-remove-failed = 无法移除 Soloist
 toast-sign-in-to-play = { $name } 仅向已登录用户播放
+toast-plan-refused = { $name } 需要付费方案才能播放音乐
+toast-plan-upgrade = 查看方案
 toast-restore-failed = { $name } 无法重新登录，Sonora 已跳过它继续运行
 toast-session-invalidated = 你的 { $name } 登录已失效
 toast-sign-in = 登录
@@ -154,6 +156,8 @@ toast-sessions-server-saved = 会话服务器已保存
 toast-sessions-server-empty = 请先输入服务器地址
 toast-sessions-server-malformed = 这不像是一个服务器地址
 toast-sessions-server-silent = 这个地址上没有 Sonora 会话服务器响应，所以没有保存
+toast-cover-server-saved = 已保存封面服务器
+toast-cover-server-empty = 请先输入封面服务器地址
 
 # trouble
 trouble-offline = 无网络连接
@@ -183,7 +187,9 @@ toast-downloads-cancelled = { $count ->
 }
 toast-settings-broken = 请修复 settings.json 第 { $name } 行后再保存更改
 toast-tray-unavailable = 没有可放置图标的系统托盘
+toast-autostart-failed = 无法更改登录时启动设置
 toast-link-copied = 链接已复制
+toast-share-failed = 服务器无法生成分享链接
 toast-lyrics-copied = 歌词已复制
 toast-link-sign-in = 登录 { $name } 后即可打开此链接
 toast-keybind-taken = 「{ $name }」不再使用此快捷键

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::{App, Context, Entity, Task};
 use state::{AppSettings, Playback, QueuePosition, Reloaded, Sonora};
 use ui::{ActiveTheme as _, CoverPalette, Look, Theme, ThemeKind, ThemeOverrides};
@@ -22,7 +24,7 @@ pub struct Adaptive {
     /// out of the tint, so fullscreen samples the cover whatever the adaptive
     /// theme setting says.
     fullscreen: bool,
-    cover: Option<String>,
+    cover: Option<Arc<str>>,
     /// The palette the theme is wearing, so a change that is not a track change can be put
     /// back on without sampling the cover again.
     painted: CoverPalette,
@@ -37,7 +39,7 @@ pub struct Adaptive {
 /// the sampling has finished. The task is held so that requeueing cancels a
 /// sampling that is no longer wanted; it is never cleared from inside itself.
 struct Ahead {
-    cover: String,
+    cover: Arc<str>,
     palette: Option<CoverPalette>,
     _task: Task<()>,
 }
@@ -195,7 +197,7 @@ impl Adaptive {
         let palette = self
             .ahead
             .as_ref()
-            .filter(|ahead| ahead.cover == cover)?
+            .filter(|ahead| *ahead.cover == *cover)?
             .palette?;
         self.ahead = None;
         Some(palette)

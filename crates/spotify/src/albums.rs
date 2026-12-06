@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::session::Session;
 use anyhow::{Context as _, Result};
@@ -33,24 +34,41 @@ pub(super) async fn hydrate_saved_albums(
 
 /// Loads the album and its ordered track IDs together, then hydrates tracks in batches.
 pub(super) async fn album(session: &Session, album_id: &str) -> Result<AlbumDetail> {
-    let (album, uris) = read_album(session, album_id, |uri, message| {
+    let (album, uris, release_at) = read_album(session, album_id, |uri, message| {
         (
             album_from(uri, message),
             track_uris(message).collect::<Vec<_>>(),
+            prerelease_end(message),
         )
     })
     .await?;
     let mut tracks = collection::ordered_tracks(session, &uris, collection::TRACK_DETAILS).await?;
     album.date_tracks(&mut tracks);
+    let name: Arc<str> = album.name.as_str().into();
+    let artists: Arc<str> = album.artists.as_str().into();
+    let id: Arc<str> = album.id.as_str().into();
+    let cover = album.cover.as_deref().map(Arc::<str>::from);
     for track in &mut tracks {
-        track.album.clone_from(&album.name);
-        track.album_artist.clone_from(&album.artists);
-        track.album_id = Some(album.id.clone());
-        if album.cover.is_some() {
-            track.cover.clone_from(&album.cover);
+        track.album = name.clone();
+        track.album_artist = artists.clone();
+        track.album_id = Some(id.clone());
+        if cover.is_some() {
+            track.cover.clone_from(&cover);
         }
     }
-    Ok(AlbumDetail { album, tracks })
+    let mut detail = AlbumDetail {
+        album,
+        tracks,
+        release_at,
+    };
+    detail.hold_unreleased();
+    Ok(detail)
+}
+
+/// Keeps only a valid release instant that is still in the future.
+pub(super) fn prerelease_end(album: &AlbumMessage) -> Option<i64> {
+    let target = jiff::Timestamp::from_second(album.prerelease_end_date?).ok()?;
+    (target > jiff::Timestamp::now()).then_some(target.as_second())
 }
 
 /// Lists the track identifiers carried by an album's disc data.

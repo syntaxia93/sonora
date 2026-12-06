@@ -7,7 +7,7 @@ use gpui::{
     MouseDownEvent, Pixels, Rems, SharedString, Stateful, Window, div, px, relative, rems,
 };
 use i18n::t;
-use music::{Album, Track};
+use music::{Album, Track, TrackId};
 use state::{Origin, Playback};
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, MenuItem, Perch, Pin, Pinnable as _,
@@ -157,9 +157,9 @@ impl Listing {
         }
     }
 
-    fn holds(&self, id: &str, cx: &App) -> bool {
+    fn holds(&self, id: &TrackId, cx: &App) -> bool {
         match self {
-            Self::Owned(tracks) => tracks.iter().any(|track| track.id.as_deref() == Some(id)),
+            Self::Owned(tracks) => tracks.iter().any(|track| track.id.as_ref() == Some(id)),
             Self::Listed(table) => tracks::holds(table, id, cx),
             Self::Origin(_) => false,
         }
@@ -319,7 +319,7 @@ impl RenderOnce for HeroPlayButton {
                 Some(origin) => playback.playing_from(&origin, cx),
                 None => playback
                     .track()
-                    .and_then(|track| track.id.as_deref())
+                    .and_then(|track| track.id.as_ref())
                     .filter(|current| self.listing.holds(current, cx))
                     .and_then(|_| playback.control()),
             }
@@ -635,16 +635,13 @@ impl RenderOnce for PageHero {
                                     .min_w_0()
                                     .truncate()
                                     .tails()
-                                    .when(!self.title.is_empty(), |this| {
-                                        this.tip_label(self.title.clone(), Perch::Below)
-                                    })
                                     .when_some(drag_start, |this, drag_start: Rc<DragStart>| {
                                         this.on_mouse_down(
                                             MouseButton::Right,
                                             move |event, window, cx| drag_start(event, window, cx),
                                         )
                                     })
-                                    .child(self.title),
+                                    .child(ui::ClippedText::new("text", self.title)),
                             )
                             .when(self.explicit, |this| {
                                 this.child(
