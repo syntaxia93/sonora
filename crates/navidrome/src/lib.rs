@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::features::{Playcounts, PlaylistVisibility, Radio, SmartPlaylists};
+use music::features::{ArtistBios, Playcounts, PlaylistVisibility, Radio, SmartPlaylists};
 use music::{
     Catalog, Features, MusicApi as _, MusicProvider, ProviderSession, Shape, SignIn, credentials,
 };
@@ -119,6 +119,7 @@ impl NavidromeProvider {
 /// What the native API implements. Smart rules depend on the signed-in server's version.
 fn features(client: &Arc<NavidromeClient>, smart: bool) -> Features {
     Features::default()
+        .fact(ArtistBios)
         .with::<dyn Radio>(client.clone())
         .with::<dyn PlaylistVisibility>(client.clone())
         .with_if::<dyn SmartPlaylists>(smart, || client.clone())
@@ -139,6 +140,10 @@ impl MusicProvider for NavidromeProvider {
 
     fn slug(&self) -> &'static str {
         self.slug
+    }
+
+    fn kind(&self) -> &'static str {
+        SLUG
     }
 
     fn keeps_several(&self) -> bool {

@@ -8,7 +8,7 @@ on:
         description: Version to publish, as a tag and a release title
         type: string
         required: true
-        default: "0.52.0"
+        default: "0.54.0"
 
 concurrency:
   group: windows-${{ github.ref }}

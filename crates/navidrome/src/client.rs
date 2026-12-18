@@ -754,6 +754,11 @@ impl MusicApi for NavidromeClient {
         Ok(self.song(self.song_source(track_id).await?))
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let song = self.song_source(track_id).await?;
+        Ok(wire::credits(&song.participants))
+    }
+
     /// Tells the server where a track is, through the `reportPlayback` call navidrome's own ui
     /// plays with. Scrobbling is left to `played`, so a position never counts as a listen.
     async fn report(&self, track_id: &str, report: Report, position: Duration) -> Result<()> {
@@ -984,7 +989,7 @@ impl MusicApi for NavidromeClient {
         let also_like = rows
             .into_iter()
             .map(|row| self.album_of(row))
-            .filter(|album| album.id != album_id)
+            .filter(|album| album.id.as_str() != album_id)
             .take(SUGGESTIONS)
             .collect();
         Ok(AlbumCatalogue {
@@ -1073,18 +1078,21 @@ impl MusicApi for NavidromeClient {
             sections.push(GenreSection {
                 title: "home-recently-added".to_owned(),
                 items: added.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
         if !releases.is_empty() {
             sections.push(GenreSection {
                 title: "home-newest-releases".to_owned(),
                 items: releases.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
         if !played.is_empty() {
             sections.push(GenreSection {
                 title: "home-most-played-albums".to_owned(),
                 items: played.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
 
@@ -1124,9 +1132,14 @@ impl MusicApi for NavidromeClient {
         let items: Vec<GenreItem> = rows.into_iter().map(GenreItem::Album).collect();
         Ok(GenreDetail {
             name: name.clone(),
+            featured: Vec::new(),
             sections: match items.is_empty() {
                 true => Vec::new(),
-                false => vec![GenreSection { title: name, items }],
+                false => vec![GenreSection {
+                    title: name,
+                    items,
+                    more: None,
+                }],
             },
         })
     }

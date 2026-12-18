@@ -46,7 +46,6 @@ unit-khz = { $value } kHz
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 unit-bpm = { $value } BPM
 runtime-seconds = { $seconds }秒
@@ -265,3 +264,35 @@ nav-return-top = 返回顶部
 # power
 wake-reason = 正在播放音乐
 autostart-reason = 登录时启动 Sonora
+
+common-open-named = 打开 { $name }
+shelf-earlier = 更早
+nav-new = 编辑精选
+account-view = 查看账号
+panels-customize = 自定义面板
+panels-title = 自定义面板
+panels-offers = 可添加项
+panels-remove = 移除 { $name }
+panels-restore = 重置
+panels-done = 完成
+panels-separator = 分隔符
+toolbar-menu = 工具栏
+toolbar-sidebar = 侧边栏
+toolbar-sidebar-right = 歌词与队列
+panels-slot-title-start = 标题栏左侧
+panels-slot-title-center = 标题栏中间
+panels-slot-title-end = 标题栏右侧
+panels-slot-sidebar = 侧边栏
+panels-slot-library = 侧边栏音乐库
+panels-slot-player = 播放栏
+kind-folder = 文件夹
+count-playlists =
+    { $count ->
+        [one] { $count } 个播放列表
+       *[other] { $count } 个播放列表
+    }
+count-folders =
+    { $count ->
+        [one] { $count } 个文件夹
+       *[other] { $count } 个文件夹
+    }
