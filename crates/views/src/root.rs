@@ -1857,10 +1857,7 @@ impl Render for Root {
             )
             // The background image lies under all of it and takes the page colour over itself.
             .when(backed, |this| {
-                this.child(
-                    self.wallpaper
-                        .layer(radius, paged.then_some(page), cx),
-                )
+                this.child(self.wallpaper.layer(radius, paged.then_some(page), cx))
             })
             .on_action(
                 cx.listener(|this, _: &ToggleComments, _, cx| {

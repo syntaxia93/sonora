@@ -513,7 +513,9 @@ impl Render for Workspace {
                     // Under an opaque window the chrome backs the whole row. A see-through one
                     // stacks the alpha of every fill laid over another, so there each sidebar and
                     // the sheet paint only their own part of it.
-                    .when(!theme.transparent && !immersive, |this| this.bg(theme.sidebar))
+                    .when(!theme.transparent && !immersive, |this| {
+                        this.bg(theme.sidebar)
+                    })
                     .rounded_b(foot)
                     // The right sidebar comes after the sheet, so a blur on the page would find
                     // nothing painted beside its right edge yet and let the desktop through

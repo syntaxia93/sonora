@@ -921,7 +921,9 @@ impl Render for SidebarLeft {
                 !self.is_open() && self.resize.shown == Pixels::ZERO,
                 |this| this.hidden(),
             )
-            .when(!self.settings.read(cx).immersive(), |this| this.bg(sidebar_bg))
+            .when(!self.settings.read(cx).immersive(), |this| {
+                this.bg(sidebar_bg)
+            })
             .rounded_bl(foot)
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.

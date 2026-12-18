@@ -53,9 +53,14 @@ impl SettingsView {
                 Slot::Panels,
             ]),
             Group::new("settings-group-window").rows(
-                [Slot::BackgroundImage, Slot::Opacity, Slot::Blur, Slot::Immersive]
-                    .into_iter()
-                    .chain(Self::decoration_slots()),
+                [
+                    Slot::BackgroundImage,
+                    Slot::Opacity,
+                    Slot::Blur,
+                    Slot::Immersive,
+                ]
+                .into_iter()
+                .chain(Self::decoration_slots()),
             ),
         ]
     }
