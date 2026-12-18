@@ -192,28 +192,15 @@ search-saved =
 # song page
 song-eyebrow = 歌曲
 song-view-album = 查看专辑
-song-about = 关于这首歌
-song-album = 专辑
 song-album-artist = 专辑歌手
-song-released = 发行日期
-song-streams = 播放次数
 song-position = 位置
 song-label = 唱片公司
-song-popularity = 热度
-song-disc-track = 第 { $disc } 张碟，第 { $track } 首
-song-track = 第 { $track } 首
 song-credits = 制作人员
 song-performed-by = 表演者
-song-details = 流派和详情
-song-genres = 流派
 song-tempo = 速度
-song-moods = 情绪
-song-tags = 标签
 song-language = 语言
-song-content = 内容
 song-explicit = 露骨内容
 song-local = 本地文件
-song-clean = 干净版
 artist-about = 关于歌手
 artist-about-fallback = 探索这位歌手的热门歌曲和发行作品。
 artist-about-open = 前往歌手
@@ -243,6 +230,7 @@ tags-composer = 作曲家
 tags-publisher = 发行商
 tags-isrc = ISRC
 tags-comment = 备注
+tags-keep-dates = 保留文件日期
 
 # New releases
 releases-eyebrow = 你关注的歌手
@@ -261,3 +249,90 @@ releases-unsupported = 此音乐服务暂不支持最新发行。
 releases-guest = 访客模式下无法查看最新发行。登录账号后，Sonora 才能获取你关注的歌手。
 releases-offline = 重新连接后才能完成最新发行的加载。
 releases-incomplete = 部分歌手的发行作品未能加载。
+releases-this-week = 本周
+releases-last-week = 上周
+releases-month = { $month ->
+    [1] 1月
+    [2] 2月
+    [3] 3月
+    [4] 4月
+    [5] 5月
+    [6] 6月
+    [7] 7月
+    [8] 8月
+    [9] 9月
+    [10] 10月
+    [11] 11月
+   *[12] 12月
+    }
+releases-month-year = { $year }年{ releases-month }
+
+members-listens-on = { $name }，正在使用 { $service } 收听
+challenge-window-title = 向 { $provider } 验证你不是机器人
+folder-empty = 此文件夹为空
+folder-missing = 此文件夹已不在你的音乐库中
+artist-playlists = 播放列表
+genre-featured = 精选
+song-on-album = 收录于《{ $album }》
+song-similar = 更多相似推荐
+song-waveform = 波形
+song-yours = 你的记录
+song-yours-plays = { $count ->
+    [one] 播放过 1 次
+   *[other] 播放过 { $count } 次
+    }
+song-yours-liked = 收藏于 { $date }
+song-yours-playlists = { $count ->
+    [one] 已加入你的播放列表
+   *[other] 已加入你的多个播放列表
+    }
+song-show-in-folder = 在文件夹中显示
+song-streams-count = { $count ->
+    [one] { $shown } 次播放
+   *[other] { $shown } 次播放
+    }
+song-description = 简介
+song-credits-performance = 演出人员
+song-credits-writing = 词曲创作
+song-credits-production = 制作与工程
+song-credits-sources = 版权来源
+song-role-main-artist = 主唱歌手
+song-role-featured-artist = 客座歌手
+song-role-performer = 表演者
+song-role-remixer = 混音师
+song-role-actor = 演员
+song-role-conductor = 指挥
+song-role-orchestra = 管弦乐团
+song-role-composer = 作曲
+song-role-lyricist = 作词
+song-role-writer = 词曲作者
+song-role-arranger = 编曲
+song-role-producer = 制作人
+song-role-co-producer = 联合制作人
+song-role-mixing-engineer = 混音工程师
+song-role-mastering-engineer = 母带工程师
+song-role-recording-engineer = 录音工程师
+song-role-engineer = 音频工程师
+song-role-publisher = 出版商
+song-role-assistant-engineer = 助理工程师
+song-role-executive-producer = 执行制作人
+song-role-vocalist = 人声
+song-role-background-vocalist = 和声
+song-role-programmer = 编程
+song-role-soloist = 独奏
+song-role-choir = 合唱团
+song-role-chorus-master = 合唱指挥
+song-role-concertmaster = 乐团首席
+song-fans = 粉丝
+song-fans-boards = 粉丝榜
+song-fans-top = 最多播放
+song-fans-first = 抢先收听
+song-fans-top-caption = 播放次数最多
+song-fans-first-caption = 发行后前 { $days ->
+    [one] 1 天
+   *[other] { $days } 天
+    }内播放次数最多
+song-fan-plays = { $count ->
+    [one] { $shown } 次播放
+   *[other] { $shown } 次播放
+    }

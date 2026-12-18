@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use music::{Lyrics as Sheet, LyricsHit};
+use music::{Lyrics as Sheet, LyricsAttribution, LyricsHit};
 use serde::{Deserialize, Serialize};
 
 /// The format a sheet is written in. A bump drops every sheet an older run stored, which is how
@@ -48,6 +48,8 @@ struct Held {
     duration: Option<Duration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     writers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attribution: Option<LyricsAttribution>,
 }
 
 /// One track's answer on its way to the database.
@@ -180,6 +182,7 @@ impl Held {
             album: hit.album.clone(),
             duration: hit.duration,
             writers: hit.writers.clone(),
+            attribution: hit.attribution.clone(),
         }
     }
 
@@ -195,6 +198,7 @@ impl Held {
             album: self.album,
             duration: self.duration,
             writers: self.writers,
+            attribution: self.attribution,
         })
     }
 }

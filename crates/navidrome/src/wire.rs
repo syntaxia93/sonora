@@ -1,7 +1,8 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lyrics::{lrc, plain};
-use music::{ReleaseDate, ReleaseType, TrackId, TrackMeta};
+use music::{CoverOrigin, Credit, ItemId, ReleaseDate, ReleaseType, TrackId, TrackMeta};
 use serde::Deserialize;
 
 /// A song, as `/api/song` hands it over. Every field the server leaves out comes back empty,
@@ -122,12 +123,24 @@ pub struct Named {
     pub name: String,
 }
 
+/// One credited person under a participant role, including an optional performer instrument.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Participant {
+    id: String,
+    name: String,
+    sub_role: Option<String>,
+}
+
 /// The artists the server credits on a song or a release, by role.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Participants {
     pub artist: Vec<Named>,
     pub albumartist: Vec<Named>,
+    /// Additional roles such as composer, producer and performer, parsed on demand for credits.
+    #[serde(flatten)]
+    pub others: BTreeMap<String, serde_json::Value>,
 }
 
 /// The file's own tags, as the server imported them: every value a tag holds, by tag name.
@@ -169,7 +182,7 @@ pub fn track(source: Song, cover: Option<String>) -> music::Track {
         artist_refs: artist_refs.into(),
         album: source.album.into(),
         album_artist: album_artist.into(),
-        album_id: unless_empty(source.album_id).map(Into::into),
+        album_id: unless_empty(source.album_id).map(ItemId::provider),
         cover: cover.map(Into::into),
         duration: length(source.duration),
         added_at: moment(Some(&source.created_at)),
@@ -213,7 +226,7 @@ pub fn album(source: Album, cover: Option<String>, cover_large: Option<String>) 
     let release_date =
         ReleaseDate::parse(&source.date).or_else(|| ReleaseDate::from_parts(year, 0, 0));
     music::Album {
-        id: source.id,
+        id: ItemId::provider(source.id),
         name: source.name,
         artists,
         artist_refs,
@@ -232,7 +245,7 @@ pub fn album(source: Album, cover: Option<String>, cover_large: Option<String>) 
 
 pub fn saved_artist(source: &Artist, cover: Option<String>) -> music::SavedArtist {
     music::SavedArtist {
-        id: source.id.clone(),
+        id: ItemId::provider(source.id.clone()),
         name: source.name.clone(),
         cover,
         added_at: moment(source.created_at.as_deref()),
@@ -241,7 +254,7 @@ pub fn saved_artist(source: &Artist, cover: Option<String>) -> music::SavedArtis
 
 pub fn genre(source: Genre) -> music::Genre {
     music::Genre {
-        id: source.id,
+        id: ItemId::provider(source.id),
         name: source.name,
         cover: None,
     }
@@ -249,7 +262,7 @@ pub fn genre(source: Genre) -> music::Genre {
 
 pub fn playlist(source: &Playlist, cover: Option<String>, username: &str) -> music::Playlist {
     music::Playlist {
-        id: source.id.clone(),
+        id: ItemId::provider(source.id.clone()),
         name: source.name.clone(),
         owner: source.owner_name.clone(),
         owner_id: source.owner_id.clone(),
@@ -258,11 +271,40 @@ pub fn playlist(source: &Playlist, cover: Option<String>, username: &str) -> mus
         blend: false,
         public: source.public,
         cover,
+        cover_origin: CoverOrigin::Unknown,
         track_count: source.song_count,
         modified_at: moment(source.updated_at.as_deref()),
         read_only: source.rules.is_some(),
         revision: None,
     }
+}
+
+/// Everyone credited on a song beyond its artists, such as composers, producers and performers.
+pub fn credits(participants: &Participants) -> Vec<Credit> {
+    let mut list = Vec::new();
+    for (role, value) in &participants.others {
+        let Ok(people) = serde_json::from_value::<Vec<Participant>>(value.clone()) else {
+            continue;
+        };
+        for person in people {
+            let name = person.name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let raw_role = person
+                .sub_role
+                .as_deref()
+                .filter(|sub| role == "performer" && !sub.trim().is_empty())
+                .unwrap_or(role);
+            list.push(Credit {
+                name: name.to_owned(),
+                role: Credit::role_name(raw_role),
+                id: unless_empty(person.id).map(ItemId::provider),
+                section: None,
+            });
+        }
+    }
+    list
 }
 
 /// The account, from what sign-in answered rather than from a route of its own: the native api
@@ -399,7 +441,7 @@ fn artists_of(
         false => mine,
     };
     if listed.is_empty() {
-        let id = unless_empty(id.to_owned());
+        let id = unless_empty(id.to_owned()).map(ItemId::provider);
         let refs = match (name.is_empty(), id) {
             (true, _) => Vec::new(),
             (false, id) => vec![music::ArtistRef {
@@ -419,7 +461,7 @@ fn artists_of(
         .iter()
         .map(|artist| music::ArtistRef {
             name: artist.name.clone(),
-            id: unless_empty(artist.id.clone()),
+            id: unless_empty(artist.id.clone()).map(ItemId::provider),
             channel: false,
         })
         .collect();
@@ -526,11 +568,14 @@ mod tests {
         assert_eq!(&*track.artists, "张靓颖");
         assert_eq!(track.artist_refs.len(), 1);
         assert_eq!(
-            track.artist_refs[0].id.as_deref(),
+            track.artist_refs[0].id.as_ref().map(ItemId::as_str),
             Some("5rcAfvtBqvfZz0uv8uEat4")
         );
         assert_eq!(&*track.album, "张靓颖@音乐");
-        assert_eq!(track.album_id.as_deref(), Some("0wMBuefxNY0ilQDjGmikcI"));
+        assert_eq!(
+            track.album_id.as_ref().map(ItemId::as_str),
+            Some("0wMBuefxNY0ilQDjGmikcI")
+        );
         assert_eq!(track.duration, Duration::from_millis(229_800));
         assert_eq!(track.meta.playcount, Some(12));
         assert!(track.explicit);
@@ -597,7 +642,7 @@ mod tests {
         assert_eq!(album.name, "Day and Night");
         assert_eq!(album.artists, "Carly Rae Jepsen");
         assert_eq!(
-            album.artist_refs[0].id.as_deref(),
+            album.artist_refs[0].id.as_ref().map(ItemId::as_str),
             Some("0FGrH6nTS3aSUiSX72yA9e")
         );
         assert_eq!(album.year, 2026);
@@ -623,7 +668,7 @@ mod tests {
             None,
         );
 
-        assert_eq!(artist.id, "2h2QuJqr7QF0JRsiNi9z9l");
+        assert_eq!(artist.id.as_str(), "2h2QuJqr7QF0JRsiNi9z9l");
         assert_eq!(artist.name, "+1");
         assert_eq!(artist.added_at, Some(1_780_855_616));
     }

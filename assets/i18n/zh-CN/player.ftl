@@ -104,3 +104,86 @@ lyrics-source = 歌词来自 { $source }
 lyrics-source-local = 歌词来自本地文件
 lyrics-writers = 由 { $writers } 创作
 lyrics-instrumental-break = 间奏
+lyrics-submitter = 由 { $name } 提交
+
+player-session-looking = 正在你的服务中查找 { $name }
+player-session-held = 等待会话切换到 { $name } 的下一首
+devices-session-code-detail-any = 任何人都可以使用此代码加入，无论使用哪种音乐服务
+
+# comments
+comments-title = 评论
+comments-nothing = 播放一首歌，看看听众们怎么说
+comments-unsupported = 该歌曲所属服务不支持评论
+comments-failed = 无法加载评论
+comments-empty = 这首歌还没有评论
+comments-closed = 此歌曲已关闭评论
+comments-loading = 正在加载更多评论…
+comments-row = { $name }：{ $text }
+comments-row-at = { $name } 在 { $time }：{ $text }
+comments-play-from = 从 { $time } 开始播放
+comments-reply = 回复
+comments-delete = 删除
+comments-artist = 歌手
+comments-liked-by = { $name } 点赞了
+comments-replies = { $count ->
+    [one] { $count } 条回复
+   *[other] { $count } 条回复
+    }
+comments-replies-hide = 收起回复
+comments-replies-more = 更多回复
+comments-read-more = 展开全文
+comments-loading-replies = 正在加载回复…
+comments-like = 点赞
+comments-unlike = 取消点赞
+comments-likes = { $count ->
+    [one] { $count } 个赞
+   *[other] { $count } 个赞
+    }
+comments-count = { $count ->
+    [one] { $count } 条评论
+   *[other] { $count } 条评论
+    }
+comments-reposts = { $count ->
+    [one] { $count } 次转发
+   *[other] { $count } 次转发
+    }
+comments-repost = 转发
+comments-unrepost = 取消转发
+comments-count-thousands = { $value }K
+comments-count-millions = { $value }M
+comments-write-hint = 写评论
+comments-reply-hint = 写回复
+comments-replying = 回复 { $name }
+comments-reply-cancel = 取消回复
+comments-send = 发送
+comments-post-failed = 无法发表评论
+comments-age-minutes = { $count ->
+    [one] 1 分钟前
+   *[other] { $count } 分钟前
+    }
+comments-age-hours = { $count ->
+    [one] 1 小时前
+   *[other] { $count } 小时前
+    }
+comments-age-days = { $count ->
+    [one] 1 天前
+   *[other] { $count } 天前
+    }
+comments-age-weeks = { $count ->
+    [one] 1 周前
+   *[other] { $count } 周前
+    }
+comments-age-months = { $count ->
+    [one] 1 个月前
+   *[other] { $count } 个月前
+    }
+comments-age-years = { $count ->
+    [one] 1 年前
+   *[other] { $count } 年前
+    }
+likers-one = { $first } 喜欢过
+likers-two = { $first } 和 { $second } 喜欢过
+likers-more = { $first }、{ $second } 以及你关注的另外 { $others ->
+    [one] 1 人
+   *[other] { $others } 人
+    }喜欢过
